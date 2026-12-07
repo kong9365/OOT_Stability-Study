@@ -23,7 +23,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 import numpy as np
@@ -31,6 +31,7 @@ import pandas as pd
 from dotenv import load_dotenv
 
 import databricks_client as dbx
+import kst
 import lims_snapshot
 import result_parse as rp
 from stability import analyze_dataframe, ci_bound  # 검증된 회귀 엔진 재사용
@@ -97,8 +98,15 @@ def _prune_cache_locked(now: float) -> None:
 _CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".kdp_data_cache.pkl.gz")
 
 
+_SAVE_LOCK = threading.Lock()
+
+
 def _save_cache_disk() -> None:
-    """데이터 캐시를 디스크에 저장(실패 무시)."""
+    """데이터 캐시를 디스크에 저장(실패 무시). 여러 조회가 함께 끝나도 한 번에 하나만 쓴다 —
+    같은 .tmp 에 동시에 쓰면 파일이 깨진다(알림이 안정성 품목을 함께 계산할 때). 이미 쓰는 중이면 건너뛴다
+    (그 쓰기가 끝난 뒤의 다음 조회가 다시 저장한다)."""
+    if not _SAVE_LOCK.acquire(blocking=False):
+        return
     try:
         with _LOCK:
             snap = dict(_DATA_CACHE)
@@ -108,6 +116,8 @@ def _save_cache_disk() -> None:
         os.replace(tmp, _CACHE_FILE)
     except Exception:
         pass
+    finally:
+        _SAVE_LOCK.release()
 
 
 def _load_cache_disk() -> int:
@@ -476,7 +486,36 @@ WHERE ITEM_CD IS NOT NULL AND LOT_NO IS NOT NULL AND TESTITEM_NM IS NOT NULL
                                            yn == "A", sys.intern(req),
                                            sys.intern(str(r.get("RESULT_UPDATE_TIME") or "")[:10])))
     out = []
+    # 안정성은 시점을 섞은 μ±σ 가 아니라 배치 회귀선 잔차/σ 로 판정한다(2026-12-07 '회귀 잔차로 통일' —
+    # 화면 LOT ⚠·안정성 화면과 같은 stab_resid_points). 최근 STAB_ALARM_SCAN_DAYS 안에 수정된 결과가 있는
+    # 품목만 다시 계산한다(메일은 어차피 최근 수정분만 — oot_alarm.RECENT_DAYS). 계산이 실패한 품목은 옛 σ 판정.
+    stab_keys = {k for k in groups if "안정성" in (k[1] or "")}
+    scan_from = (kst.now() - timedelta(days=STAB_ALARM_SCAN_DAYS)).strftime("%Y-%m-%d")
+    stab_products: dict = {}
+    for key in stab_keys:
+        if any(x[6] >= scan_from for x in groups[key]):
+            stab_products.setdefault((key[0], key[1]), []).append(key)
+    sigma_fallback: set = set()   # 최근 수정이 없는 안정성 품목은 메일 대상이 아니라 계산하지 않는다
+
+    def _one(pk):
+        item_cd, tt = pk
+        keys = stab_products[pk]
+        try:
+            return pk, _stab_alarm_rows(item_cd, tt, {k: groups[k] for k in keys}, names.get(keys[0], ""))
+        except Exception as e:
+            print(f"[알림] 안정성 회귀 잔차 계산 실패({type(e).__name__}) — 그 품목은 σ 판정으로", flush=True)
+            return pk, None
+    if stab_products:
+        # 품목마다 안정성·완제품 자료를 따로 읽으므로 몇 개씩 함께 돌린다(점검 한 번이 너무 길어지지 않게)
+        with ThreadPoolExecutor(max_workers=min(4, len(stab_products))) as ex:
+            for pk, rows in ex.map(_one, sorted(stab_products)):
+                if rows is None:
+                    sigma_fallback.update(stab_products[pk])
+                else:
+                    out.extend(rows)
     for key, items in groups.items():
+        if key in stab_keys and key not in sigma_fallback:
+            continue
         # D-4 잠정(화면 apply_d4 와 같은 규칙): 같은 로트(안정성은 같은 의뢰)에 적부 N/A 가 아닌 값이 있으면
         # 적부 N/A 값은 뺀다. 제조번호가 빈 줄은 그대로.
         has_other = {(x[3], x[5]) for x in items if not x[4] and x[3].strip()}
@@ -500,6 +539,44 @@ WHERE ITEM_CD IS NOT NULL AND LOT_NO IS NOT NULL AND TESTITEM_NM IS NOT NULL
                 "확인_평균": str(round(mean_v, 4)), "확인_표준편차": str(round(sd_v, 4)), "수정일": updated,
                 "의뢰번호": req,                       # 안정성만(시점마다 의뢰가 따로), 그 밖은 빈 값
             })
+    return out
+
+
+STAB_ALARM_SCAN_DAYS = int(os.getenv("OOT_STAB_ALARM_SCAN_DAYS", "31"))
+
+
+def _stab_alarm_rows(item_cd: str, tt: str, key_items: dict, item_name: str) -> list[dict]:
+    """알림용 안정성 후보 — stab_resid_points 의 주의·관리이탈 점을 알림 줄 꼴로.
+
+    수정일·품목명은 알림 조회 줄에서 (대분류·시험항목·제조번호·의뢰번호)로 찾는다. 0개월 출하시험 점
+    (의뢰번호 없음)은 완제품 알림 몫이라 뺀다.
+    """
+    # 열쇠는 앞뒤 공백을 지워 맞춘다(stability_df 가 공백을 지운다 — 못 맞추면 수정일이 비어 메일에서 빠진다)
+    upd: dict = {}
+    upd_lot: dict = {}
+    for (_cd, _tt, grp, nm), items in key_items.items():
+        for x in items:
+            lot, req, updated = x[3].strip(), x[5].strip(), x[6]
+            k = (str(grp).strip(), str(nm).strip(), lot, req)
+            if updated > upd.get(k, ""):
+                upd[k] = updated
+            if updated > upd_lot.get((lot, req), ""):
+                upd_lot[(lot, req)] = updated
+    out = []
+    for p in stab_resid_points(item_cd, tt):
+        if p["status"] not in ("관리이탈", "주의") or not p["req"]:
+            continue
+        b, rq = p["batch"].strip(), p["req"].strip()
+        updated = upd.get((p["group"].strip(), p["item"].strip(), b, rq)) or upd_lot.get((b, rq), "")
+        out.append({
+            "시험종류": tt, "품목": item_name, "품목코드": item_cd, "제조번호": p["batch"],
+            "대분류": p["group"], "시험항목": p["item"], "LOT결과_0제외": str(round(p["value"], 6)),
+            "OOT_구간분류_히트맵": "관리이탈 (±3σ 초과)" if p["status"] == "관리이탈" else "주의 (±2σ~±3σ)",
+            "확인_평균": (f"{round(p['pred'], 4)} (회귀 예측)" if p["basis"] == "회귀 잔차"
+                         else f"{round(p['pred'], 4)} (시점 부족 — 전체 평균)"),
+            "확인_표준편차": str(round(p["sigma"], 4)),
+            "수정일": updated, "의뢰번호": p["req"],
+        })
     return out
 
 
@@ -553,6 +630,14 @@ _UNIT = r"(?:mg|㎎|ng|㎍|μg|㎍|ug|pg|kg|g|%|ppm|ppb|IU|CFU)"
 _RE_THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")          # 5,000 → 5000
 _RE_NUM_UNIT = re.compile(r"(\d+\.?\d*)\s*" + _UNIT)
 _RE_DIR = re.compile(r"\s*(?:\([^)]*\)\s*)?(이하|미만|이내|이상|초과)")   # 숫자·단위 바로 뒤의 방향 말
+_RE_TEMP_RANGE = re.compile(r"[+\-−]?\d+\.?\d*\s*[∼~〜–—\-]\s*[+\-−]?\d+\.?\d*\s*(?:℃|°\s*C|도\b)")
+_RE_SCI = re.compile(r"(?:(\d+\.?\d*)\s*[x×X\*]\s*)?10\s*(?:\^|\*\*)\s*([+\-−]?\d+)")
+_RE_PREFIX_LE = re.compile(r"(?:≤|=<|NMT|Not more than)\s*(\d+\.?\d*)(\s*" + _UNIT + r")?", re.I)
+_RE_PREFIX_GE = re.compile(r"(?:≥|>=|NLT|Not less than)\s*(\d+\.?\d*)(\s*" + _UNIT + r")?", re.I)
+
+
+def _sci_value(m) -> float:
+    return float(m.group(1) or 1) * 10 ** int(m.group(2).replace("−", "-"))
 
 
 def parse_criterion(text):
@@ -568,17 +653,28 @@ def parse_criterion(text):
     if not s or any(k in s for k in _QUAL_KW):
         return (None, None)
     s = _RE_THOUSANDS.sub("", s)
-    m = re.search(r"(\d+\.?\d*)\s*[∼~〜–—\-]\s*(\d+\.?\d*)", s)
+    s = _RE_TEMP_RANGE.sub(" ", s)                    # '2 ~ 8 ℃ 에서 …' 의 보관 온도는 규격이 아니다
+    s = _RE_SCI.sub(lambda m: f"{_sci_value(m):g}", s)   # '1.0 x 10^2' · '10^3' → 100 · 1000
+    s = _RE_PREFIX_LE.sub(lambda m: f"{m.group(1)}{m.group(2) or ''} 이하", s)   # '≤ 0.5 %' · 'NMT 0.5%'
+    s = _RE_PREFIX_GE.sub(lambda m: f"{m.group(1)}{m.group(2) or ''} 이상", s)   # '≥ 90 %' · 'NLT 90%'
+    m = re.search(r"([+\-−]?\d+\.?\d*)\s*[∼~〜–—\-]\s*([+\-−]?\d+\.?\d*)", s)
     if m:
-        return (float(m.group(1)), float(m.group(2)))
+        return (float(m.group(1).replace("−", "-")), float(m.group(2).replace("−", "-")))
     cands = list(_RE_NUM_UNIT.finditer(s))
     if not cands:
         return (None, None)
     sel, word = cands[0], None
+    lo_c = hi_c = None   # 방향 말이 붙은 마지막 하한·상한 숫자 — '90 % 이상 110 % 이하' 를 한 쌍으로
     for c in cands:
         d = _RE_DIR.match(s, c.end())
         if d:
             sel, word = c, d.group(1)
+            if word in ("이상", "초과"):
+                lo_c = float(c.group(1))
+            else:
+                hi_c = float(c.group(1))
+    if lo_c is not None and hi_c is not None and lo_c < hi_c:
+        return (lo_c, hi_c)
     val = float(sel.group(1))
     if word is None:
         word = next((w for w in ("이하", "미만", "이내", "이상", "초과") if w in s), None)
@@ -699,6 +795,20 @@ def _we_run_rules(zs: list) -> tuple:
     return r2, r3
 
 
+def _ord_series(pdf: pd.DataFrame) -> pd.Series:
+    """시계열 정렬키(_ord) — 화면 관리도·엑셀 보고서가 같은 LOT 순서를 쓰도록 한곳에서 만든다.
+    의뢰일자(원료 등 제조번호 채번이 불규칙한 경우) 우선, 없으면 제조번호.
+    원료시험은 제조번호가 M25-002/ZA0262302처럼 혼재 → 의뢰일자순이 실제 접수 순서."""
+    lot = pdf["제조번호"].astype(str)
+    date_col = next((c for c in ["의뢰일자", "접수일자", "제조일자"] if c in pdf.columns), None)
+    if not date_col:
+        return lot
+    _d = pdf[date_col].map(lambda s: (_parse_date(s).isoformat() if _parse_date(s) else ""))
+    # 날짜가 대부분 있으면 날짜 우선(동일 날짜는 제조번호로 안정 정렬), 아니면 제조번호.
+    has_date = (_d != "").mean() >= 0.5 if len(_d) else False
+    return (_d + "|" + lot) if has_date else lot
+
+
 def judge_rows(pdf: pd.DataFrame, year: Optional[str] = None) -> tuple[pd.DataFrame, dict]:
     """줄별 판정(반올림 전 값). 화면(oot_lot_summary)과 넘김 파일(oot_export)이 함께 쓴다.
 
@@ -734,16 +844,7 @@ def judge_rows(pdf: pd.DataFrame, year: Optional[str] = None) -> tuple[pd.DataFr
     else:
         pdf["_rowkey"] = ""
     pdf["_year"] = pdf["제조번호"].astype(str).map(_year_of)
-    # 시계열 정렬키(_ord): 의뢰일자(원료 등 제조번호 채번이 불규칙한 경우) 우선, 없으면 제조번호.
-    # 원료시험은 제조번호가 M25-002/ZA0262302처럼 혼재 → 의뢰일자순이 실제 접수 순서.
-    date_col = next((c for c in ["의뢰일자", "접수일자", "제조일자"] if c in pdf.columns), None)
-    if date_col:
-        _d = pdf[date_col].map(lambda s: (_parse_date(s).isoformat() if _parse_date(s) else ""))
-        # 날짜가 대부분 있으면 날짜 우선(동일 날짜는 제조번호로 안정 정렬), 아니면 제조번호.
-        has_date = (_d != "").mean() >= 0.5 if len(_d) else False
-        pdf["_ord"] = (_d + "|" + pdf["제조번호"].astype(str)) if has_date else pdf["제조번호"].astype(str)
-    else:
-        pdf["_ord"] = pdf["제조번호"].astype(str)
+    pdf["_ord"] = _ord_series(pdf)
 
     # 선택기용 연도 목록은 전체 데이터 기준(필터 전)
     years = sorted({y for y in pdf["_year"] if y != "기타"}, reverse=True)
@@ -914,6 +1015,21 @@ def oot_lot_summary(code: str, test_type: str = "완제품", year: Optional[str]
     out = {"code": code, "name": info["name"], "lots": lots,
            "years": ["전체"] + info["years"], "sampleInfo": info["sample_info"],
            "excluded": excluded, "ruleNote": RULE_NOTE}
+    if "안정성" in str(test_type):
+        # 안정성 LOT ⚠ 는 시점을 섞은 μ±σ 가 아니라 배치 회귀선 잔차/σ 로 낸다(2026-12-07 '회귀 잔차로 통일').
+        # 시간에 따른 감소는 OOT 가 아니다. 계산을 못 하면 ⚠ 를 끄고 그 사실을 알린다(옛 σ 판정으로 되돌리지 않음).
+        try:
+            flags = stab_lot_flags(code, test_type)
+            out["stabBasis"] = "회귀 잔차"
+        except Exception as e:
+            print(f"[안정성OOT] 회귀 잔차 판정 실패({type(e).__name__}) — LOT ⚠ 표시 없음", flush=True)
+            flags, out["stabBasis"] = {}, "산출 실패"
+        for lot in lots:
+            f = flags.get(lot["lot"])
+            lot["flagged"] = bool(f)
+            lot["stabCrit"] = f["crit"] if f else 0
+            lot["stabWarn"] = f["warn"] if f else 0
+            lot["stabItems"] = f["items"] if f else []
     if events:
         out["stageEvents"] = events
     return out
@@ -1021,6 +1137,22 @@ def split_excluded(pdf: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     return pdf[~mask], pdf[mask]
 
 
+def rule_values(pdf: pd.DataFrame, test_type: str) -> pd.Series:
+    """줄별 계산 값 — OOT 화면과 같은 규칙(2026-12-07 사용자 결정): D-4 잠정 → 뺀 줄(거짓 0·재시험 원값·
+    2차 이상 단계)은 NaN → 규칙적용값(쉼표 숫자·단위 붙은 숫자·불검출 등을 읽은 값). 안정성·APQR 이 쓴다.
+    조회문 규칙 칸이 없는 자료(예전 CSV)면 예전처럼 LOT결과_0제외. 인덱스는 pdf 와 같다."""
+    if pdf is None or pdf.empty:
+        return pd.Series(dtype=float)
+    if "규칙적용값" not in pdf.columns:
+        col = next((c for c in ["LOT결과_0제외", "시험결과_유효", "평균 시험결과"] if c in pdf.columns), None)
+        return pdf[col].map(_num) if col else pd.Series(float("nan"), index=pdf.index)
+    p = apply_d4(pdf, test_type)
+    v = p["규칙적용값"].map(_num).astype(float)
+    if "뺀까닭" in p.columns:
+        v[p["뺀까닭"].isin(OOT_EXCLUDE_REASONS)] = float("nan")
+    return v
+
+
 def _excluded_summary(dropped: pd.DataFrame, year: Optional[str]) -> tuple[dict, dict]:
     """뺀 줄 → ({까닭: [줄...]}, {제조번호: {까닭: 개수}}). 연도를 고르면 그 해 로트만."""
     yr = year if (year and year != "전체") else None
@@ -1076,8 +1208,11 @@ def group_test_items(codes: list[str], test_type: str = "완제품",
             d = d[d["제조번호"].astype(str).map(_year_of) == yr]
             if d.empty:
                 continue
-        sd = (d["확인_표준편차"].map(_num).tolist()
-              if "확인_표준편차" in d.columns else [1.0] * len(d))
+        if "규칙적용값" in d.columns:                 # group_records 와 같은 값 규칙(값이 있는 줄)
+            sd = [1.0 if v == v else 0.0 for v in rule_values(d, test_type).tolist()]
+        else:
+            sd = (d["확인_표준편차"].map(_num).tolist()
+                  if "확인_표준편차" in d.columns else [1.0] * len(d))
         for it, s in zip(d["시험항목"].astype(str).tolist(), sd):
             it = it.strip()
             if it and s > 0:
@@ -1115,17 +1250,18 @@ def group_records(codes: list[str], test_type: str, test_item: str,
     pdf = pd.concat(frames, ignore_index=True)
     if "시험항목" not in pdf.columns:
         return []
-    val_col = next((c for c in ["LOT결과_0제외", "시험결과_유효", "평균 시험결과"] if c in pdf.columns), None)
+    has_rule = "규칙적용값" in pdf.columns
+    vals = rule_values(pdf, test_type)                     # OOT 화면과 같은 값 규칙(2026-12-07)
     out = []
-    for _, r in pdf.iterrows():
+    for idx, r in pdf.iterrows():
         if str(r.get("시험항목", "")).strip() != test_item:
             continue
         lot = str(r.get("제조번호", "")).strip()
         if yr and _year_of(lot) != yr:                    # 연도 필터(풀링 전)
             continue
-        if not (_num(r.get("확인_표준편차")) > 0):        # 정성/데이터부족 제외
+        if not has_rule and not (_num(r.get("확인_표준편차")) > 0):   # 정성/데이터부족 제외(예전 자료)
             continue
-        v = _num(r.get(val_col)) if val_col else float("nan")
+        v = float(vals.loc[idx])
         if np.isnan(v):
             continue
         out.append({
@@ -1245,6 +1381,8 @@ def oot_excel(code: str, test_type: str = "완제품", year: Optional[str] = Non
             g = g[g["제조번호"].astype(str).map(_year_of) == yr]
         if g.empty:
             continue
+        # 화면 관리도와 같은 시간순(의뢰일자|제조번호) — 예전에는 조회해 온 줄 순서 그대로라 x축이 뒤섞였다
+        g = g.assign(_ord=_ord_series(g)).sort_values("_ord", kind="mergesort")
         lots, values = [], []
         for _, r in g.iterrows():
             v = _num(r.get(val_col)) if val_col else float("nan")
@@ -1280,7 +1418,8 @@ def group_excel(codes: list[str], test_type: str = "완제품",
     pdf = pd.concat(frames, ignore_index=True)
     if "시험항목" not in pdf.columns:
         raise ValueError("시험항목 컬럼이 없습니다.")
-    val_col = next((c for c in ["LOT결과_0제외", "시험결과_유효", "평균 시험결과"] if c in pdf.columns), None)
+    has_rule = "규칙적용값" in pdf.columns
+    pdf = pdf.assign(_val=rule_values(pdf, test_type))   # OOT 화면과 같은 값 규칙(2026-12-07)
     yr = year if (year and year != "전체") else None
     gname = "동일품목군"
     if "품목" in pdf.columns:
@@ -1294,14 +1433,18 @@ def group_excel(codes: list[str], test_type: str = "완제품",
         item = item.strip()
         if not item:
             continue
-        g = g[g["확인_표준편차"].map(_num) > 0]            # 정량만
+        if not has_rule:
+            g = g[g["확인_표준편차"].map(_num) > 0]        # 정량만(예전 자료)
+        g = g[g["_val"].notna()]
         if yr:
             g = g[g["제조번호"].astype(str).map(_year_of) == yr]
         if g.empty:
             continue
+        # 화면 관리도와 같은 시간순(의뢰일자|제조번호) — 예전에는 조회해 온 줄 순서 그대로라 x축이 뒤섞였다
+        g = g.assign(_ord=_ord_series(g)).sort_values("_ord", kind="mergesort")
         lots, values = [], []
         for _, r in g.iterrows():
-            v = _num(r.get(val_col)) if val_col else float("nan")
+            v = float(r["_val"])
             if np.isnan(v):
                 continue
             lots.append(str(r.get("제조번호", "")).strip())   # 제조번호만(품목코드 접두 제거)
@@ -1372,6 +1515,7 @@ def stability_df(code: str, test_type: str) -> pd.DataFrame:
         raw = _product_df(code, test_type)
     if raw.empty:
         return pd.DataFrame()
+    vals = rule_values(raw, test_type)     # OOT 화면과 같은 값 규칙(2026-12-07)
     rec = []
     unmatched: dict = {}   # 시점을 못 읽어 빠진 줄(정량 결과는 있음) — 조용히 버리지 않고 알린다
     converted: dict = {}   # '기간 : N일'·'제조시'·일정표로 보완해 쓴 줄
@@ -1379,10 +1523,10 @@ def stability_df(code: str, test_type: str) -> pd.DataFrame:
     import stability_schedule as _ss
     sched_rows = _stability_schedule(code, test_type) if is_stab else None
     sched_m = _ss.schedule_months(sched_rows)
-    for _, row in raw.iterrows():
+    for idx, row in raw.iterrows():
         remark = str(row.get("의뢰 특이사항", "") or "").strip()
         month, kind = classify_month(remark, test_type)
-        val = _num(row.get("LOT결과_0제외", ""))
+        val = vals.loc[idx]
         if np.isnan(val):
             continue
         sch = sched_m.get(_ss.rid(row.get("REQUEST_ID"))) if sched_m else None
@@ -1412,7 +1556,9 @@ def stability_df(code: str, test_type: str) -> pd.DataFrame:
                     "규격상한": hi if hi is not None else float("nan"),
                     "단위": parse_unit(crit),
                     "제조일자": str(row.get("제조일자", "")).strip(),
-                    "유효기한": str(row.get("유효기한", "")).strip()})
+                    "유효기한": str(row.get("유효기한", "")).strip(),
+                    "의뢰번호": str(row.get("의뢰번호", "") or "").strip(),
+                    "값해석": str(row.get("값해석", "") or ""), "LOQ": _num(row.get("LOQ", ""))})
 
     # 0개월 기준값 = 완제품(출하시험) 결과 포함 (ICH·원 LIMS 앱과 동일: 출하시점 = 0개월).
     # 안정성 배치에 매칭되는 출하결과를 0개월 점으로 추가 → 시점 1개 늘어 회귀 가능해짐.
@@ -1421,10 +1567,11 @@ def stability_df(code: str, test_type: str) -> pd.DataFrame:
         if not rel.empty and "제조번호" in rel.columns:
             stab_keys = {(r["제조번호"], r["시험항목"]) for r in rec}
             have0 = {(r["제조번호"], r["시험항목"]) for r in rec if r["시점(개월)"] == 0.0}
-            for _, row in rel.iterrows():
+            rel_vals = rule_values(rel, "완제품")
+            for idx, row in rel.iterrows():
                 b = str(row.get("제조번호", "")).strip()
                 item = str(row.get("시험항목", "")).strip()
-                val = _num(row.get("LOT결과_0제외", ""))
+                val = rel_vals.loc[idx]
                 key = (b, item)
                 if key not in stab_keys or key in have0 or np.isnan(val):
                     continue
@@ -1437,7 +1584,9 @@ def stability_df(code: str, test_type: str) -> pd.DataFrame:
                             "규격상한": hi if hi is not None else float("nan"),
                             "단위": parse_unit(crit),
                             "제조일자": str(row.get("제조일자", "")).strip(),
-                            "유효기한": str(row.get("유효기한", "")).strip()})
+                            "유효기한": str(row.get("유효기한", "")).strip(),
+                            "의뢰번호": "",        # 출하시험 값 — 안정성 의뢰가 아니다
+                            "값해석": str(row.get("값해석", "") or ""), "LOQ": _num(row.get("LOQ", ""))})
                 have0.add(key)
     out = pd.DataFrame(rec)
     if unmatched:
@@ -1530,21 +1679,23 @@ def _ancova(d: pd.DataFrame) -> Optional[dict]:
         model_type = "개별 회귀 (기울기 상이)"
         verdict = "배치별 개별 회귀"
         note = (f"① 교호작용(시간×제조번호) p = {inter_p:.3f} < 0.25 → 배치 간 분해속도(기울기)가 달라 "
-                "합산 불가. 배치별 개별 회귀선으로 각각 유효기간을 산출하고 최단값(worst-case)을 채택합니다.")
+                "합산 불가(ICH Q1E 참고 판정). 배치별 회귀선의 유효기간 중 최단값(worst-case)을 봅니다.")
     elif not intercepts_common:
         poolable = True
         model_type = "공통 기울기·개별 절편 (부분 합산)"
         verdict = "공통 기울기·개별 절편"
         note = (f"① 교호작용 p = {inter_p:.3f} ≥ 0.25 → 기울기 공통. "
                 f"② 제조번호(절편) p = {ip} < 0.25 → 절편은 배치별로 상이. "
-                "공통 기울기·개별 절편 모형으로 합산 회귀를 적용합니다(ICH Q1E).")
+                "공통 기울기·개별 절편 모형으로 합산할 수 있습니다(ICH Q1E 참고 판정).")
     else:
         poolable = True
         model_type = "완전 합산 (공통 기울기·절편)"
         verdict = "완전 합산 가능"
         note = (f"① 교호작용 p = {inter_p:.3f} ≥ 0.25 → 기울기 공통. "
                 f"② 제조번호(절편) p = {ip} ≥ 0.25 → 절편도 공통. "
-                "완전 합산(공통 기울기·절편) 회귀를 적용합니다(ICH Q1E).")
+                "완전 합산(공통 기울기·절편)할 수 있습니다(ICH Q1E 참고 판정).")
+    note += (" ※ 이 판정은 참고용입니다 — 유효기간은 위에서 고른 분석 방식(통합 오차 + 배치별 회귀선, "
+             "또는 배치별 독립)으로 계산하며 이 판정에 따라 모형을 바꾸지 않습니다.")
     return {
         "alpha": 0.25, "rows": rows,
         "interactionP": round(inter_p, 3),
@@ -1624,17 +1775,208 @@ def _significant_change(batches: list, sl, sh, assay: bool) -> list:
     return out
 
 
+STAB_SIGMA_EPS = 1e-6      # σ 가 이보다 작으면(점이 추세선에 완전히 붙음) 잔차 판정을 하지 않는다
+STAB_MIN_TIMES = 4         # 그 배치 자신의 회귀선으로 판정하려면 서로 다른 시점이 이만큼 있어야 한다
+                           # (3개면 한 점을 뺀 두 점의 직선이 나머지를 그대로 지나 세 점의 |z| 가 같아진다)
+
+
+def _resid_status(z) -> str:
+    if z is None or z != z:
+        return "판정불가"
+    az = abs(z)
+    return "관리이탈" if az > 3 else ("주의" if az > 2 else "정상")
+
+
+def _fit_ss(x, y):
+    """직선 회귀 (기울기, 절편, 잔차제곱합, x̄, Sxx). 서로 다른 x 가 2개 미만이면 None."""
+    if len(x) < 2:
+        return None
+    xb = float(x.mean())
+    sxx = float(np.sum((x - xb) ** 2))
+    if sxx <= 0:
+        return None
+    b1 = float(np.sum((x - xb) * (y - y.mean())) / sxx)
+    b0 = float(y.mean()) - b1 * xb
+    return b1, b0, float(np.sum((y - (b0 + b1 * x)) ** 2)), xb, sxx
+
+
+def _stab_judge_frame(g: pd.DataFrame, method: str = "pooled") -> list[dict]:
+    """한 (대분류·시험항목) 묶음의 안정성 점을 하나씩 판정한다 — 안정성 OOT 의 단일 기준.
+
+    2026-12-07 사용자 결정 '회귀 잔차로 통일'. 판정할 점을 뺀 나머지로 ① 그 배치의 회귀선을 긋고 ② σ 를
+    낸다(끝 시점이 회귀선을 끌거나 이탈값이 σ 를 키워 스스로를 숨기지 않게 — 독립 검토 지적).
+    z = (값 − 예측) / (σ₋ᵢ·√(1 + 1/(n−1) + (x−x̄)²/Sxx)) — 새 점의 예측구간과 같은 꼴.
+    σ₋ᵢ: pooled 면 같은 묶음 모든 배치의 잔차제곱합을 합친 통합 오차(이 점만 뺌), independent 면 그 배치만.
+    시간에 따른 감소 자체는 OOT 가 아니다.
+    서로 다른 시점이 STAB_MIN_TIMES 보다 적은 배치(갓 시작한 배치)는 자기 회귀선을 믿을 수 없어, 같은 묶음
+    다른 배치들의 공통 추세선 예측과 비교한다 — basis '다른 배치 추세'. 그럴 배치도 없으면 묶음 전체 값의
+    μ±σ(예전 판정, 분해능 하한 포함) — basis '시점 부족 σ'. 불검출·정량한계 미만은 rp.judge_z 로
+    이탈로 보지 않는다(OOT 화면과 같음). 반환 줄: batch·time·value·pred·z·sigma·status·basis·req.
+    """
+    if g.empty:
+        return []
+    base = _base_stats(g["결과값"].astype(float).tolist())
+    mu_all, sd_all = (base[0], base[3]) if base and base[3] else (None, None)
+    loqs = [v for v in (g["LOQ"] if "LOQ" in g.columns else []) if v is not None and v == v]
+    loq = max(loqs) if loqs else None
+    batches = []
+    ss_tot, df_tot = 0.0, 0
+    for batch, gb in g.groupby(g["제조번호"].astype(str), sort=True):
+        x = gb["시점(개월)"].astype(float).to_numpy()
+        y = gb["결과값"].astype(float).to_numpy()
+        fit = _fit_ss(x, y)
+        if fit is not None:
+            ss_tot += fit[2]
+            df_tot += len(x) - 2
+        batches.append((str(batch), gb, x, y, fit))
+    def _others_line(skip: str):
+        """skip 배치를 뺀, 자기 회귀가 되는 배치들의 점으로 그은 공통 직선 (b0, b1, s, x̄, Sxx, n) — 없으면 None.
+        배치 간 절편 차이도 s 에 들어가므로(보수적) 감소가 큰 항목에서도 시점을 섞은 μ±σ 보다 예민하다."""
+        xs = [x for bt, _gb, x, _y, f in batches if bt != skip and f is not None and len(set(x.tolist())) >= STAB_MIN_TIMES]
+        ys = [y for bt, _gb, x, y, f in batches if bt != skip and f is not None and len(set(x.tolist())) >= STAB_MIN_TIMES]
+        if not xs:
+            return None
+        X, Y = np.concatenate(xs), np.concatenate(ys)
+        f = _fit_ss(X, Y)
+        if f is None or len(X) < 3:
+            return None
+        b1, b0, ss, xb, sxx = f
+        sres = float(np.sqrt(ss / (len(X) - 2)))
+        return b0, b1, sres, xb, sxx, len(X)
+
+    out = []
+    for batch, gb, x, y, fit in batches:
+        kinds = gb["값해석"].astype(str).tolist() if "값해석" in gb.columns else [""] * len(gb)
+        reqs = gb["의뢰번호"].astype(str).tolist() if "의뢰번호" in gb.columns else [""] * len(gb)
+        enough = fit is not None and len(set(x.tolist())) >= STAB_MIN_TIMES
+        for i in range(len(x)):
+            pred = z = sig = None
+            if enough:
+                m = np.ones(len(x), dtype=bool)
+                m[i] = False
+                f = _fit_ss(x[m], y[m])
+                basis = "회귀 잔차"
+                if f is not None:
+                    b1, b0, ss_i, xb, sxx = f
+                    pred = b0 + b1 * float(x[i])
+                    if method == "pooled":
+                        ss, dof = ss_tot - fit[2] + ss_i, df_tot - 1
+                    else:
+                        ss, dof = ss_i, len(x) - 3
+                    s_i = float(np.sqrt(ss / dof)) if dof >= 1 else float("nan")
+                    if s_i == s_i and s_i > STAB_SIGMA_EPS:
+                        sig = s_i * float(np.sqrt(1 + 1 / (len(x) - 1) + (float(x[i]) - xb) ** 2 / sxx))
+                        z = (float(y[i]) - pred) / sig
+            else:
+                ol = _others_line(batch)
+                if ol is not None and ol[2] > STAB_SIGMA_EPS:
+                    basis = "다른 배치 추세"
+                    b0, b1, so, xb, sxx, n_o = ol
+                    pred = b0 + b1 * float(x[i])
+                    sig = so * float(np.sqrt(1 + 1 / n_o + (float(x[i]) - xb) ** 2 / sxx))
+                    z = (float(y[i]) - pred) / sig
+                else:
+                    basis = "시점 부족 σ"
+                    if sd_all:
+                        pred, sig = float(mu_all), float(sd_all)
+                        z = (float(y[i]) - pred) / sig
+            if z is not None:
+                z = rp.judge_z(z, float(y[i]), loq, kinds[i] in rp.CENSORED_KINDS)
+            out.append({"batch": batch, "time": float(x[i]), "value": float(y[i]),
+                        "pred": pred, "z": z, "sigma": sig, "status": _resid_status(z),
+                        "basis": basis, "req": reqs[i]})
+    return out
+
+
+def _stab_judge_group(g: pd.DataFrame, method: str = "pooled", results=None) -> list[dict]:
+    """묶음 g 판정(results 는 예전 꼴 호환용 — 쓰지 않는다)."""
+    return _stab_judge_frame(g, method)
+
+
+def stab_resid_points(code: str, test_type: str) -> list[dict]:
+    """품목·안정성 시험종류의 모든 (대분류·시험항목·배치) 점을 판정해 돌려준다(LOT 목록 ⚠·알림용).
+
+    회귀는 안정성 화면과 같은 analyze_dataframe(pooled). 반환 줄에 group·item 을 더한다.
+    """
+    df = stability_df(code, test_type)
+    if df.empty:
+        return []
+    out = []
+    for (grp, item), g in df.groupby(["대분류", "시험항목"]):
+        for p in _stab_judge_group(g):
+            if p["z"] is None:
+                continue
+            p.update(group=str(grp), item=str(item))
+            out.append(p)
+    return out
+
+
+def stab_lot_flags(code: str, test_type: str) -> dict:
+    """LOT(제조번호)별 회귀 잔차 이탈 요약 {lot: {"crit","warn","items":[...]}} — 주의·관리이탈만."""
+    flags: dict = {}
+    for p in stab_resid_points(code, test_type):
+        if p["status"] not in ("관리이탈", "주의"):
+            continue
+        f = flags.setdefault(p["batch"], {"crit": 0, "warn": 0, "items": []})
+        f["crit" if p["status"] == "관리이탈" else "warn"] += 1
+        f["items"].append({"name": p["item"], "group": p["group"], "time": round(p["time"], 1),
+                           "val": round(p["value"], 4), "pred": round(p["pred"], 4),
+                           "z": round(p["z"], 3), "status": p["status"]})
+    for f in flags.values():
+        f["items"].sort(key=lambda it: -abs(it["z"]))
+    return flags
+
+
+def stability_locate(code: str, batch: Optional[str] = None) -> dict:
+    """OOT 조회 → 안정성 화면 연동용: 이 품목(과 LOT)이 들어 있는 안정성 시험종류를 찾는다.
+
+    시험종류마다 품목 목록(가벼운 조회·캐시)에서 품목을 찾고, batch 가 있으면 그 종류의 자료에
+    그 제조번호가 있는지도 본다. 반환: {"code", "name", "types": [{"testType", "hasBatch"}]}.
+    """
+    code = str(code or "").strip()
+    batch = str(batch or "").strip() or None
+    found, name, errors = [], "", 0
+    for tt in stab_test_types():
+        try:
+            prods = oot_products(tt)
+        except Exception:
+            errors += 1                     # 조회 오류는 '자료 없음'과 구별해 알린다
+            continue
+        hit = next((p for p in prods if p["code"] == code), None)
+        if not hit:
+            continue
+        name = name or hit["name"]
+        has_batch = None
+        if batch:
+            try:
+                # 안정성 분석과 같은 기준(숫자 결과 · 시점을 읽은 줄)으로 그 배치가 있는지 본다
+                df = stability_df(code, tt)
+                has_batch = bool(len(df)) and \
+                    bool((df["제조번호"].astype(str).str.strip() == batch).any())
+            except Exception:
+                errors += 1
+                has_batch = None
+        found.append({"testType": tt, "hasBatch": has_batch})
+    return {"code": code, "name": name, "batch": batch, "types": found, "errors": errors}
+
+
 def stability_analysis(code: str, test_type: str, spec_low: float = 90.0,
                        spec_high: float = 150.0, method: str = "pooled",
-                       test_item: Optional[str] = None, batch: Optional[str] = None) -> dict:
+                       test_item: Optional[str] = None, batch: Optional[str] = None,
+                       test_group: Optional[str] = None) -> dict:
     """단일 시험항목에 대한 회귀·유효기간·시점간 OOT·ANCOVA 결과(JSON 친화 dict).
 
-    batch 지정 시 해당 제조번호(LOT) 한 배치만 분석한다(OOT 교차연동용).
+    같은 시험항목 이름이 여러 대분류에 있으면 한 대분류만 본다(D-3① — 섞으면 배치가 겹쳐 나온다):
+    test_group 이 주어지면 그것, 아니면 줄이 가장 많은 대분류. 응답 groups 에 고를 수 있는 대분류를 싣는다.
+
+    batch 지정 시 해당 제조번호(LOT) 한 배치의 결과만 보인다(OOT 교차연동용). 통합(pooled) 잔차오차·
+    시점간 OOT 판정은 전 배치로 낸다 — 배치를 골라도 유효기간·판정이 전체 보기와 같다(2026-12-07).
     """
     df = stability_df(code, test_type)
     notes = _month_notes(df)
     if df.empty:
         return {"ok": False, "reason": "정량 시점 데이터 없음", **notes}
+    df_all = df          # 통합 σ 는 전 배치로 낸다 — 배치를 고르면 결과만 그 배치로 거른다(LOT ⚠ 와 같은 σ)
     if batch:
         df = df[df["제조번호"].astype(str) == str(batch)]
         if df.empty:
@@ -1645,6 +1987,16 @@ def stability_analysis(code: str, test_type: str, spec_low: float = 90.0,
     if not item:
         return {"ok": False, "reason": "분석 가능한 시험항목 없음"}
     d = df[df["시험항목"] == item].copy()
+    d_all = df_all[df_all["시험항목"] == item].copy()
+    groups = sorted({str(g) for g in d["대분류"]}) if "대분류" in d.columns else []
+    group = None
+    if len(groups) > 1:
+        cnt = d["대분류"].astype(str).value_counts()
+        group = test_group if test_group in groups else str(cnt.index[0])
+        d = d[d["대분류"].astype(str) == group].copy()
+        d_all = d_all[d_all["대분류"].astype(str) == group].copy()
+    elif groups:
+        d_all = d_all[d_all["대분류"].astype(str) == groups[0]].copy()
 
     # 규격: 시험기준 파싱값 우선, 양쪽 모두 없으면 수동 기본값
     both_na = d["규격하한"].isna() & d["규격상한"].isna()
@@ -1669,7 +2021,12 @@ def stability_analysis(code: str, test_type: str, spec_low: float = 90.0,
     col_map = {"batch": "제조번호", "test": "시험항목", "major": "대분류",
                "time": "시점(개월)", "assay": "결과값",
                "spec_low": "규격하한", "spec_high": "규격상한"}
-    results = analyze_dataframe(d, col_map, spec_low, spec_high, method=method)
+    na_all = d_all["규격하한"].isna() & d_all["규격상한"].isna()
+    d_all.loc[na_all, "규격하한"] = spec_low
+    d_all.loc[na_all, "규격상한"] = spec_high
+    results_all = analyze_dataframe(d_all, col_map, spec_low, spec_high, method=method)
+    judged_all = _stab_judge_group(d_all, method, results_all)
+    results = [r for r in results_all if not batch or str(r.batch) == str(batch)]
     if not results:
         return {"ok": False, "reason": "회귀 가능한 데이터 없음(시점 2개 이상 필요)"}
 
@@ -1701,25 +2058,33 @@ def stability_analysis(code: str, test_type: str, spec_low: float = 90.0,
 
     valid = [b for b in batches if b["shelf"] is not None]
     worst = min(valid, key=lambda b: b["shelf"]) if valid else None
+    # 유효기간을 내지 못한 배치(시작부터 신뢰구간이 규격 밖 · 자료 부족) — worst-case 에서 빠지므로 화면에 알린다
+    # (시점이 모자라 회귀를 못 한 배치('-')는 개수만 — 목록에는 계산했는데 못 낸 배치만 싣는다)
+    no_shelf = [] if accelerated else [{"batch": b["batch"], "limit": b["limit"], "n": b["n"]}
+                                       for b in batches if b["shelf"] is None and b["limit"] != "-"]
+    short_n = 0 if accelerated else sum(1 for b in batches if b["shelf"] is None and b["limit"] == "-")
 
-    # 시점간 OOT — worst(없으면 첫) 배치 기준
+    # 시점간 OOT — 모든 배치의 점을 판정(2026-12-07: 예전엔 worst 배치만, 같은 점이 맞춘 회귀선 잔차로 봤다).
+    # OOT 조회 화면·LOT 목록 ⚠·알림과 같은 함수(_stab_judge_frame — 한 점 뺀 회귀 예측 잔차)를 쓴다.
     tb_name = worst["batch"] if worst else batches[0]["batch"]
     tb = next((r for r in results if r.batch == tb_name), results[0])
     sigma = float(tb.se_resid) if (tb.se_resid and not np.isnan(tb.se_resid)) else float("nan")
     tp_rows, n_oot, n_warn = [], 0, 0
-    if not np.isnan(sigma) and sigma > 0 and not np.isnan(tb.slope):
-        for x, y in zip(tb.x, tb.y):
-            pred = tb.intercept + tb.slope * x
-            dev = (y - pred) / sigma
-            ad = abs(dev)
-            judge = "⚠ OOT (3σ 밖)" if ad > 3 else ("주의 (2~3σ)" if ad > 2 else "정상 (2σ 이내)")
-            if ad > 3:
-                n_oot += 1
-            elif ad > 2:
-                n_warn += 1
-            tp_rows.append({"time": round(float(x), 1), "meas": round(float(y), 2),
-                            "pred": round(float(pred), 2), "dev": round(float(dev), 2),
-                            "judge": judge})
+    for p in sorted(judged_all, key=lambda p: (p["batch"], p["time"])):
+        if batch and p["batch"] != str(batch):
+            continue
+        if p["z"] is None:
+            continue
+        st_ = p["status"]
+        judge = {"관리이탈": "⚠ OOT (3σ 밖)", "주의": "주의 (2~3σ)"}.get(st_, "정상 (2σ 이내)")
+        if st_ == "관리이탈":
+            n_oot += 1
+        elif st_ == "주의":
+            n_warn += 1
+        tp_rows.append({"batch": p["batch"], "time": round(p["time"], 1), "meas": round(p["value"], 2),
+                        "pred": round(p["pred"], 2), "dev": round(float(p["z"]), 2),
+                        "judge": judge, "basis": p["basis"]})
+    tp_batches = sorted({t["batch"] for t in tp_rows})
 
     ancova = _ancova(d)
     spec_assumed = bool(both_na.any())     # 규격 문구를 못 읽어 기본값(수동 입력)을 쓴 시험항목
@@ -1748,14 +2113,18 @@ def stability_analysis(code: str, test_type: str, spec_low: float = 90.0,
     return {
         "ok": True, "code": code, "testType": test_type, "testItem": item,
         "testItems": items, "batch": batch, "method": method, "specLow": sl, "specHigh": sh,
+        **({"testGroup": group, "testGroups": groups} if group else {}),
         "unit": unit, "specText": spec_str,
         "accelerated": accelerated, "accelNote": accel_note,
         "batchCount": len(batches), "pairCount": pair_count,
         "approvedMonths": approved_months, "approvedShort": approved_short,
-        "batches": batches, "worst": worst,
+        "batches": batches, "worst": worst, "noShelf": no_shelf, "shortBatches": short_n,
+        "worstCensored": bool(worst and str(worst.get("limit", "")).startswith("교차 없음")),
         "sigma": None if np.isnan(sigma) else round(sigma, 3),
         "sigmaBase": "통합 잔차오차" if method == "pooled" else "배치 잔차오차",
-        "tpBatch": tb_name, "tpRows": tp_rows, "nOot": n_oot, "nWarn": n_warn,
+        "tpBatch": (tp_batches[0] if len(tp_batches) == 1
+                    else (f"전체 {len(tp_batches)}개" if tp_batches else tb_name)),
+        "tpRows": tp_rows, "nOot": n_oot, "nWarn": n_warn,
         "ancova": ancova,
         **extra, **notes,
     }

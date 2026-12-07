@@ -14,12 +14,17 @@
  "method": "pooled",
  "specLow": 95.0,
  "specHigh": 105.0,
+ "testGroup": "함량",
+ "testGroups": [
+  "용출",
+  "함량"
+ ],
  "unit": "%",
  "specText": "95 ~ 105 %",
  "accelerated": false,
  "accelNote": null,
- "batchCount": 49,
- "pairCount": 52,
+ "batchCount": 25,
+ "pairCount": 27,
  "approvedMonths": 36,
  "approvedShort": false,
  "batches": [
@@ -63,35 +68,6 @@
    "pts": [
     [
      0.0,
-     94.9
-    ]
-   ],
-   "slope": null,
-   "intercept": null,
-   "r2": null,
-   "n": 1,
-   "se": null,
-   "tcrit": null,
-   "mx": 0.0,
-   "sxx": 0.0,
-   "shelf": null,
-   "trend": "데이터 부족",
-   "lastT": 0.0,
-   "limit": "-",
-   "steps": [
-    {
-     "k": "note",
-     "v": "회귀에는 최소 3개 시점이 필요합니다."
-    }
-   ]
-  },
-  {
-   "batch": "23001",
-   "color": "#B8893B",
-   "approved": 36,
-   "pts": [
-    [
-     0.0,
      100.8
     ],
     [
@@ -120,36 +96,7 @@
   },
   {
    "batch": "23002",
-   "color": "#2563eb",
-   "approved": 36,
-   "pts": [
-    [
-     0.0,
-     96.1
-    ]
-   ],
-   "slope": null,
-   "intercept": null,
-   "r2": null,
-   "n": 1,
-   "se": null,
-   "tcrit": null,
-   "mx": 0.0,
-   "sxx": 0.0,
-   "shelf": null,
-   "trend": "데이터 부족",
-   "lastT": 0.0,
-   "limit": "-",
-   "steps": [
-    {
-     "k": "note",
-     "v": "회귀에는 최소 3개 시점이 필요합니다."
-    }
-   ]
-  },
-  {
-   "batch": "23002",
-   "color": "#9333ea",
+   "color": "#B8893B",
    "approved": 36,
    "pts": [
     [
@@ -178,36 +125,7 @@
   },
   {
    "batch": "23003",
-   "color": "#0891b2",
-   "approved": 36,
-   "pts": [
-    [
-     0.0,
-     95.0
-    ]
-   ],
-   "slope": null,
-   "intercept": null,
-   "r2": null,
-   "n": 1,
-   "se": null,
-   "tcrit": null,
-   "mx": 0.0,
-   "sxx": 0.0,
-   "shelf": null,
-   "trend": "데이터 부족",
-   "lastT": 0.0,
-   "limit": "-",
-   "steps": [
-    {
-     "k": "note",
-     "v": "회귀에는 최소 3개 시점이 필요합니다."
-    }
-   ]
-  },
-  {
-   "batch": "23003",
-   "color": "#E5310F",
+   "color": "#2563eb",
    "approved": 36,
    "pts": [
     [
@@ -236,36 +154,7 @@
   },
   {
    "batch": "23004",
-   "color": "#1F7A52",
-   "approved": 36,
-   "pts": [
-    [
-     0.0,
-     98.8
-    ]
-   ],
-   "slope": null,
-   "intercept": null,
-   "r2": null,
-   "n": 1,
-   "se": null,
-   "tcrit": null,
-   "mx": 0.0,
-   "sxx": 0.0,
-   "shelf": null,
-   "trend": "데이터 부족",
-   "lastT": 0.0,
-   "limit": "-",
-   "steps": [
-    {
-     "k": "note",
-     "v": "회귀에는 최소 3개 시점이 필요합니다."
-    }
-   ]
-  },
-  {
-   "batch": "23004",
-   "color": "#B8893B",
+   "color": "#9333ea",
    "approved": 36,
    "pts": [
     [
@@ -294,70 +183,12 @@
   },
   {
    "batch": "23005",
-   "color": "#2563eb",
-   "approved": 36,
-   "pts": [
-    [
-     0.0,
-     93.0
-    ]
-   ],
-   "slope": null,
-   "intercept": null,
-   "r2": null,
-   "n": 1,
-   "se": null,
-   "tcrit": null,
-   "mx": 0.0,
-   "sxx": 0.0,
-   "shelf": null,
-   "trend": "데이터 부족",
-   "lastT": 0.0,
-   "limit": "-",
-   "steps": [
-    {
-     "k": "note",
-     "v": "회귀에는 최소 3개 시점이 필요합니다."
-    }
-   ]
-  },
-  {
-   "batch": "23005",
-   "color": "#9333ea",
-   "approved": 36,
-   "pts": [
-    [
-     0.0,
-     98.8
-    ]
-   ],
-   "slope": null,
-   "intercept": null,
-   "r2": null,
-   "n": 1,
-   "se": null,
-   "tcrit": null,
-   "mx": 0.0,
-   "sxx": 0.0,
-   "shelf": null,
-   "trend": "데이터 부족",
-   "lastT": 0.0,
-   "limit": "-",
-   "steps": [
-    {
-     "k": "note",
-     "v": "회귀에는 최소 3개 시점이 필요합니다."
-    }
-   ]
-  },
-  {
-   "batch": "23006",
    "color": "#0891b2",
    "approved": 36,
    "pts": [
     [
      0.0,
-     96.5
+     98.8
     ]
    ],
    "slope": null,
@@ -415,74 +246,12 @@
    "pts": [
     [
      0.0,
-     94.0
-    ]
-   ],
-   "slope": null,
-   "intercept": null,
-   "r2": null,
-   "n": 1,
-   "se": null,
-   "tcrit": null,
-   "mx": 0.0,
-   "sxx": 0.0,
-   "shelf": null,
-   "trend": "데이터 부족",
-   "lastT": 0.0,
-   "limit": "-",
-   "steps": [
-    {
-     "k": "note",
-     "v": "회귀에는 최소 3개 시점이 필요합니다."
-    }
-   ]
-  },
-  {
-   "batch": "23007",
-   "color": "#B8893B",
-   "approved": 36,
-   "pts": [
-    [
-     0.0,
-     92.0
-    ],
-    [
-     0.0,
      100.7
     ]
    ],
    "slope": null,
    "intercept": null,
    "r2": null,
-   "n": 2,
-   "se": null,
-   "tcrit": null,
-   "mx": 0.0,
-   "sxx": 0.0,
-   "shelf": null,
-   "trend": "데이터 부족",
-   "lastT": 0.0,
-   "limit": "-",
-   "steps": [
-    {
-     "k": "note",
-     "v": "회귀에는 최소 3개 시점이 필요합니다."
-    }
-   ]
-  },
-  {
-   "batch": "23008",
-   "color": "#2563eb",
-   "approved": 36,
-   "pts": [
-    [
-     0.0,
-     92.1
-    ]
-   ],
-   "slope": null,
-   "intercept": null,
-   "r2": null,
    "n": 1,
    "se": null,
    "tcrit": null,
@@ -501,7 +270,7 @@
   },
   {
    "batch": "23008",
-   "color": "#9333ea",
+   "color": "#B8893B",
    "approved": 36,
    "pts": [
     [
@@ -530,36 +299,7 @@
   },
   {
    "batch": "23009",
-   "color": "#0891b2",
-   "approved": 36,
-   "pts": [
-    [
-     0.0,
-     94.0
-    ]
-   ],
-   "slope": null,
-   "intercept": null,
-   "r2": null,
-   "n": 1,
-   "se": null,
-   "tcrit": null,
-   "mx": 0.0,
-   "sxx": 0.0,
-   "shelf": null,
-   "trend": "데이터 부족",
-   "lastT": 0.0,
-   "limit": "-",
-   "steps": [
-    {
-     "k": "note",
-     "v": "회귀에는 최소 3개 시점이 필요합니다."
-    }
-   ]
-  },
-  {
-   "batch": "23009",
-   "color": "#E5310F",
+   "color": "#2563eb",
    "approved": 36,
    "pts": [
     [
@@ -588,36 +328,7 @@
   },
   {
    "batch": "23010",
-   "color": "#1F7A52",
-   "approved": 36,
-   "pts": [
-    [
-     0.0,
-     93.7
-    ]
-   ],
-   "slope": null,
-   "intercept": null,
-   "r2": null,
-   "n": 1,
-   "se": null,
-   "tcrit": null,
-   "mx": 0.0,
-   "sxx": 0.0,
-   "shelf": null,
-   "trend": "데이터 부족",
-   "lastT": 0.0,
-   "limit": "-",
-   "steps": [
-    {
-     "k": "note",
-     "v": "회귀에는 최소 3개 시점이 필요합니다."
-    }
-   ]
-  },
-  {
-   "batch": "23010",
-   "color": "#B8893B",
+   "color": "#9333ea",
    "approved": 36,
    "pts": [
     [
@@ -646,70 +357,12 @@
   },
   {
    "batch": "23011",
-   "color": "#2563eb",
-   "approved": 36,
-   "pts": [
-    [
-     0.0,
-     95.5
-    ]
-   ],
-   "slope": null,
-   "intercept": null,
-   "r2": null,
-   "n": 1,
-   "se": null,
-   "tcrit": null,
-   "mx": 0.0,
-   "sxx": 0.0,
-   "shelf": null,
-   "trend": "데이터 부족",
-   "lastT": 0.0,
-   "limit": "-",
-   "steps": [
-    {
-     "k": "note",
-     "v": "회귀에는 최소 3개 시점이 필요합니다."
-    }
-   ]
-  },
-  {
-   "batch": "23011",
-   "color": "#9333ea",
-   "approved": 36,
-   "pts": [
-    [
-     0.0,
-     98.8
-    ]
-   ],
-   "slope": null,
-   "intercept": null,
-   "r2": null,
-   "n": 1,
-   "se": null,
-   "tcrit": null,
-   "mx": 0.0,
-   "sxx": 0.0,
-   "shelf": null,
-   "trend": "데이터 부족",
-   "lastT": 0.0,
-   "limit": "-",
-   "steps": [
-    {
-     "k": "note",
-     "v": "회귀에는 최소 3개 시점이 필요합니다."
-    }
-   ]
-  },
-  {
-   "batch": "23012",
    "color": "#0891b2",
    "approved": 36,
    "pts": [
     [
      0.0,
-     93.2
+     98.8
     ]
    ],
    "slope": null,
@@ -767,7 +420,7 @@
    "pts": [
     [
      0.0,
-     96.7
+     101.1
     ]
    ],
    "slope": null,
@@ -790,7 +443,7 @@
    ]
   },
   {
-   "batch": "23013",
+   "batch": "23014",
    "color": "#B8893B",
    "approved": 36,
    "pts": [
@@ -819,95 +472,8 @@
    ]
   },
   {
-   "batch": "23014",
+   "batch": "24001",
    "color": "#2563eb",
-   "approved": 36,
-   "pts": [
-    [
-     0.0,
-     96.8
-    ]
-   ],
-   "slope": null,
-   "intercept": null,
-   "r2": null,
-   "n": 1,
-   "se": null,
-   "tcrit": null,
-   "mx": 0.0,
-   "sxx": 0.0,
-   "shelf": null,
-   "trend": "데이터 부족",
-   "lastT": 0.0,
-   "limit": "-",
-   "steps": [
-    {
-     "k": "note",
-     "v": "회귀에는 최소 3개 시점이 필요합니다."
-    }
-   ]
-  },
-  {
-   "batch": "23014",
-   "color": "#9333ea",
-   "approved": 36,
-   "pts": [
-    [
-     0.0,
-     101.1
-    ]
-   ],
-   "slope": null,
-   "intercept": null,
-   "r2": null,
-   "n": 1,
-   "se": null,
-   "tcrit": null,
-   "mx": 0.0,
-   "sxx": 0.0,
-   "shelf": null,
-   "trend": "데이터 부족",
-   "lastT": 0.0,
-   "limit": "-",
-   "steps": [
-    {
-     "k": "note",
-     "v": "회귀에는 최소 3개 시점이 필요합니다."
-    }
-   ]
-  },
-  {
-   "batch": "24001",
-   "color": "#0891b2",
-   "approved": 36,
-   "pts": [
-    [
-     0.0,
-     94.0
-    ]
-   ],
-   "slope": null,
-   "intercept": null,
-   "r2": null,
-   "n": 1,
-   "se": null,
-   "tcrit": null,
-   "mx": 0.0,
-   "sxx": 0.0,
-   "shelf": null,
-   "trend": "데이터 부족",
-   "lastT": 0.0,
-   "limit": "-",
-   "steps": [
-    {
-     "k": "note",
-     "v": "회귀에는 최소 3개 시점이 필요합니다."
-    }
-   ]
-  },
-  {
-   "batch": "24001",
-   "color": "#E5310F",
    "approved": 36,
    "pts": [
     [
@@ -936,36 +502,7 @@
   },
   {
    "batch": "24002",
-   "color": "#1F7A52",
-   "approved": 36,
-   "pts": [
-    [
-     0.0,
-     97.5
-    ]
-   ],
-   "slope": null,
-   "intercept": null,
-   "r2": null,
-   "n": 1,
-   "se": null,
-   "tcrit": null,
-   "mx": 0.0,
-   "sxx": 0.0,
-   "shelf": null,
-   "trend": "데이터 부족",
-   "lastT": 0.0,
-   "limit": "-",
-   "steps": [
-    {
-     "k": "note",
-     "v": "회귀에는 최소 3개 시점이 필요합니다."
-    }
-   ]
-  },
-  {
-   "batch": "24002",
-   "color": "#B8893B",
+   "color": "#9333ea",
    "approved": 36,
    "pts": [
     [
@@ -994,70 +531,12 @@
   },
   {
    "batch": "24003",
-   "color": "#2563eb",
-   "approved": 36,
-   "pts": [
-    [
-     0.0,
-     93.4
-    ]
-   ],
-   "slope": null,
-   "intercept": null,
-   "r2": null,
-   "n": 1,
-   "se": null,
-   "tcrit": null,
-   "mx": 0.0,
-   "sxx": 0.0,
-   "shelf": null,
-   "trend": "데이터 부족",
-   "lastT": 0.0,
-   "limit": "-",
-   "steps": [
-    {
-     "k": "note",
-     "v": "회귀에는 최소 3개 시점이 필요합니다."
-    }
-   ]
-  },
-  {
-   "batch": "24003",
-   "color": "#9333ea",
-   "approved": 36,
-   "pts": [
-    [
-     0.0,
-     98.4
-    ]
-   ],
-   "slope": null,
-   "intercept": null,
-   "r2": null,
-   "n": 1,
-   "se": null,
-   "tcrit": null,
-   "mx": 0.0,
-   "sxx": 0.0,
-   "shelf": null,
-   "trend": "데이터 부족",
-   "lastT": 0.0,
-   "limit": "-",
-   "steps": [
-    {
-     "k": "note",
-     "v": "회귀에는 최소 3개 시점이 필요합니다."
-    }
-   ]
-  },
-  {
-   "batch": "24004",
    "color": "#0891b2",
    "approved": 36,
    "pts": [
     [
      0.0,
-     93.3
+     98.4
     ]
    ],
    "slope": null,
@@ -1115,35 +594,6 @@
    "pts": [
     [
      0.0,
-     94.2
-    ]
-   ],
-   "slope": null,
-   "intercept": null,
-   "r2": null,
-   "n": 1,
-   "se": null,
-   "tcrit": null,
-   "mx": 0.0,
-   "sxx": 0.0,
-   "shelf": null,
-   "trend": "데이터 부족",
-   "lastT": 0.0,
-   "limit": "-",
-   "steps": [
-    {
-     "k": "note",
-     "v": "회귀에는 최소 3개 시점이 필요합니다."
-    }
-   ]
-  },
-  {
-   "batch": "24005",
-   "color": "#B8893B",
-   "approved": 36,
-   "pts": [
-    [
-     0.0,
      102.2
     ]
    ],
@@ -1168,36 +618,7 @@
   },
   {
    "batch": "24006",
-   "color": "#2563eb",
-   "approved": 36,
-   "pts": [
-    [
-     0.0,
-     97.9
-    ]
-   ],
-   "slope": null,
-   "intercept": null,
-   "r2": null,
-   "n": 1,
-   "se": null,
-   "tcrit": null,
-   "mx": 0.0,
-   "sxx": 0.0,
-   "shelf": null,
-   "trend": "데이터 부족",
-   "lastT": 0.0,
-   "limit": "-",
-   "steps": [
-    {
-     "k": "note",
-     "v": "회귀에는 최소 3개 시점이 필요합니다."
-    }
-   ]
-  },
-  {
-   "batch": "24006",
-   "color": "#9333ea",
+   "color": "#B8893B",
    "approved": 36,
    "pts": [
     [
@@ -1226,36 +647,7 @@
   },
   {
    "batch": "24007",
-   "color": "#0891b2",
-   "approved": 36,
-   "pts": [
-    [
-     0.0,
-     95.7
-    ]
-   ],
-   "slope": null,
-   "intercept": null,
-   "r2": null,
-   "n": 1,
-   "se": null,
-   "tcrit": null,
-   "mx": 0.0,
-   "sxx": 0.0,
-   "shelf": null,
-   "trend": "데이터 부족",
-   "lastT": 0.0,
-   "limit": "-",
-   "steps": [
-    {
-     "k": "note",
-     "v": "회귀에는 최소 3개 시점이 필요합니다."
-    }
-   ]
-  },
-  {
-   "batch": "24007",
-   "color": "#E5310F",
+   "color": "#2563eb",
    "approved": 36,
    "pts": [
     [
@@ -1284,36 +676,7 @@
   },
   {
    "batch": "24008",
-   "color": "#1F7A52",
-   "approved": 36,
-   "pts": [
-    [
-     0.0,
-     98.0
-    ]
-   ],
-   "slope": null,
-   "intercept": null,
-   "r2": null,
-   "n": 1,
-   "se": null,
-   "tcrit": null,
-   "mx": 0.0,
-   "sxx": 0.0,
-   "shelf": null,
-   "trend": "데이터 부족",
-   "lastT": 0.0,
-   "limit": "-",
-   "steps": [
-    {
-     "k": "note",
-     "v": "회귀에는 최소 3개 시점이 필요합니다."
-    }
-   ]
-  },
-  {
-   "batch": "24008",
-   "color": "#B8893B",
+   "color": "#9333ea",
    "approved": 36,
    "pts": [
     [
@@ -1342,70 +705,12 @@
   },
   {
    "batch": "24009",
-   "color": "#2563eb",
-   "approved": 36,
-   "pts": [
-    [
-     0.0,
-     93.8
-    ]
-   ],
-   "slope": null,
-   "intercept": null,
-   "r2": null,
-   "n": 1,
-   "se": null,
-   "tcrit": null,
-   "mx": 0.0,
-   "sxx": 0.0,
-   "shelf": null,
-   "trend": "데이터 부족",
-   "lastT": 0.0,
-   "limit": "-",
-   "steps": [
-    {
-     "k": "note",
-     "v": "회귀에는 최소 3개 시점이 필요합니다."
-    }
-   ]
-  },
-  {
-   "batch": "24009",
-   "color": "#9333ea",
-   "approved": 36,
-   "pts": [
-    [
-     0.0,
-     101.2
-    ]
-   ],
-   "slope": null,
-   "intercept": null,
-   "r2": null,
-   "n": 1,
-   "se": null,
-   "tcrit": null,
-   "mx": 0.0,
-   "sxx": 0.0,
-   "shelf": null,
-   "trend": "데이터 부족",
-   "lastT": 0.0,
-   "limit": "-",
-   "steps": [
-    {
-     "k": "note",
-     "v": "회귀에는 최소 3개 시점이 필요합니다."
-    }
-   ]
-  },
-  {
-   "batch": "24010",
    "color": "#0891b2",
    "approved": 36,
    "pts": [
     [
      0.0,
-     95.9
+     101.2
     ]
    ],
    "slope": null,
@@ -1458,11 +763,258 @@
   }
  ],
  "worst": null,
+ "noShelf": [],
+ "shortBatches": 25,
+ "worstCensored": false,
  "sigma": null,
  "sigmaBase": "통합 잔차오차",
- "tpBatch": "",
- "tpRows": [],
- "nOot": 0,
+ "tpBatch": "전체 25개",
+ "tpRows": [
+  {
+   "batch": "",
+   "time": 0.0,
+   "meas": 100.3,
+   "pred": 100.32,
+   "dev": -0.02,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "",
+   "time": 0.0,
+   "meas": 100.1,
+   "pred": 100.32,
+   "dev": -0.16,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "23001",
+   "time": 0.0,
+   "meas": 100.8,
+   "pred": 100.32,
+   "dev": 0.35,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "23001",
+   "time": 0.0,
+   "meas": 100.2,
+   "pred": 100.32,
+   "dev": -0.09,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "23002",
+   "time": 0.0,
+   "meas": 98.5,
+   "pred": 100.32,
+   "dev": -1.35,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "23003",
+   "time": 0.0,
+   "meas": 100.0,
+   "pred": 100.32,
+   "dev": -0.24,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "23004",
+   "time": 0.0,
+   "meas": 100.4,
+   "pred": 100.32,
+   "dev": 0.06,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "23005",
+   "time": 0.0,
+   "meas": 98.8,
+   "pred": 100.32,
+   "dev": -1.13,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "23006",
+   "time": 0.0,
+   "meas": 101.9,
+   "pred": 100.32,
+   "dev": 1.17,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "23007",
+   "time": 0.0,
+   "meas": 100.7,
+   "pred": 100.32,
+   "dev": 0.28,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "23008",
+   "time": 0.0,
+   "meas": 99.4,
+   "pred": 100.32,
+   "dev": -0.68,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "23009",
+   "time": 0.0,
+   "meas": 100.9,
+   "pred": 100.32,
+   "dev": 0.43,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "23010",
+   "time": 0.0,
+   "meas": 104.5,
+   "pred": 100.32,
+   "dev": 3.09,
+   "judge": "⚠ OOT (3σ 밖)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "23011",
+   "time": 0.0,
+   "meas": 98.8,
+   "pred": 100.32,
+   "dev": -1.13,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "23012",
+   "time": 0.0,
+   "meas": 100.8,
+   "pred": 100.32,
+   "dev": 0.35,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "23013",
+   "time": 0.0,
+   "meas": 101.1,
+   "pred": 100.32,
+   "dev": 0.58,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "23014",
+   "time": 0.0,
+   "meas": 101.1,
+   "pred": 100.32,
+   "dev": 0.58,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "24001",
+   "time": 0.0,
+   "meas": 99.5,
+   "pred": 100.32,
+   "dev": -0.61,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "24002",
+   "time": 0.0,
+   "meas": 99.1,
+   "pred": 100.32,
+   "dev": -0.9,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "24003",
+   "time": 0.0,
+   "meas": 98.4,
+   "pred": 100.32,
+   "dev": -1.42,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "24004",
+   "time": 0.0,
+   "meas": 98.3,
+   "pred": 100.32,
+   "dev": -1.5,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "24005",
+   "time": 0.0,
+   "meas": 102.2,
+   "pred": 100.32,
+   "dev": 1.39,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "24006",
+   "time": 0.0,
+   "meas": 101.3,
+   "pred": 100.32,
+   "dev": 0.72,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "24007",
+   "time": 0.0,
+   "meas": 99.3,
+   "pred": 100.32,
+   "dev": -0.76,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "24008",
+   "time": 0.0,
+   "meas": 100.3,
+   "pred": 100.32,
+   "dev": -0.02,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "24009",
+   "time": 0.0,
+   "meas": 101.2,
+   "pred": 100.32,
+   "dev": 0.65,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  },
+  {
+   "batch": "24010",
+   "time": 0.0,
+   "meas": 100.8,
+   "pred": 100.32,
+   "dev": 0.35,
+   "judge": "정상 (2σ 이내)",
+   "basis": "시점 부족 σ"
+  }
+ ],
+ "nOot": 1,
  "nWarn": 0,
  "ancova": null
 }

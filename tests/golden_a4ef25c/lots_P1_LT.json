@@ -10,7 +10,7 @@
    "crit": 0,
    "trend": 0,
    "qual": 4,
-   "flagged": false,
+   "flagged": true,
    "seq": "2023-05-06|23003",
    "items": [],
    "normalItems": [

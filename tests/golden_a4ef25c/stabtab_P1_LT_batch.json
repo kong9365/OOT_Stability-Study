@@ -9,8 +9,8 @@
    "intercept": 99.948,
    "r2": 0.9952,
    "trend": "감소",
-   "shelf": 29.1,
-   "limit": "하한 95.0 (CI 하한 교차)"
+   "shelf": 24.0,
+   "limit": "교차 없음 (외삽 한도 24개월 — ICH Q1E)"
   }
  ],
  "summaryIndep": [
@@ -22,16 +22,16 @@
    "intercept": 99.948,
    "r2": 0.9952,
    "trend": "감소",
-   "shelf": 29.1,
-   "limit": "하한 95.0 (CI 하한 교차)"
+   "shelf": 24.0,
+   "limit": "교차 없음 (외삽 한도 24개월 — ICH Q1E)"
   }
  ],
  "comparison": [
   {
    "component": "성분가 [함량]",
    "batch": "23003",
-   "pooled": 29.1,
-   "indep": 29.1,
+   "pooled": 24.0,
+   "indep": 24.0,
    "diff": 0.0
   }
  ],
@@ -82,6 +82,6 @@
    "규격상한": 105.0
   }
  ],
- "worstPooled": 29.1,
- "worstIndep": 29.1
+ "worstPooled": 24.0,
+ "worstIndep": 24.0
 }

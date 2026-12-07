@@ -25,6 +25,15 @@ ACC = "가속 안정성시험(Acclerated)"
     ("평균 Q + 10 % 이상 (85 % 이상)", (85.0, None)),                      # 용출
     ("성상: 백색", (None, None)),
     ("", (None, None)),
+    # 2026-12-07 재분석에서 잘못 읽던 문구
+    ("90.0 % 이상 110.0 % 이하", (90.0, 110.0)),                           # 이상·이하 한 쌍
+    ("10^3 CFU/g 이하", (None, 1000.0)),                                   # 지수 표기
+    ("1.0 x 10^2 CFU/g 이하", (None, 100.0)),
+    ("≤ 0.5 %", (None, 0.5)),                                              # 앞에 붙는 기호
+    ("NMT 0.5%", (None, 0.5)),
+    ("≥ 90.0 %", (90.0, None)),
+    ("-0.5 ~ +0.5", (-0.5, 0.5)),                                          # 부호 있는 범위
+    ("2 ~ 8 ℃ 에서 90.0 % 이상", (90.0, None)),                            # 보관 온도는 규격 아님
 ])
 def test_parse_criterion(text, want):
     import kdp_core
@@ -217,3 +226,12 @@ def test_approved_only_switch(tmp_path):
     r = subprocess.run([sys.executable, "-c", code], cwd=root, env=env, capture_output=True, text=True,
                        encoding="utf-8")
     assert r.returncode == 0 and r.stdout.strip() == "ok", r.stderr[-800:]
+
+
+
+def test_parse_criterion_negative_exponent_and_dash_names():
+    """음수 지수(10^-2)·이름 속 대시(USP-2)를 잘못 읽지 않는다(2026-12-07 독립 검토). 예전엔 10^-2 → 2."""
+    import kdp_core as k
+    assert k.parse_criterion("10^-2 CFU/g 이하") == (None, 0.01)
+    assert k.parse_criterion("1.0x10^-1 CFU/g 이하") == (None, 0.1)
+    assert k.parse_criterion("USP-2 2.0 % 이하") == (None, 2.0)

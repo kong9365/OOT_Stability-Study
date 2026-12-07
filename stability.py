@@ -9,6 +9,7 @@
 from dataclasses import dataclass, field
 from typing import Optional
 import numpy as np
+import pandas as pd
 from scipy import stats
 
 
@@ -74,9 +75,9 @@ def _find_crossing(target, slope, intercept, x, se_resid, t_crit, sxx, n,
         return f(xv) < target if side == "low" else f(xv) > target
 
     if violates(0.0):
-        return None  # 시작부터 규격 위반 → 산출 불가
+        return None  # 시작부터 규격 위반 → 산출 불가(부르는 쪽에서 미리 걸러 낸다)
     if not violates(x_max_search):
-        return x_max_search  # 탐색 범위 끝까지 규격 내 → 그 값 반환(하한)
+        return x_max_search  # 탐색 범위 끝까지 규격 내 → 그 값 반환(부르는 쪽이 '교차 없음'으로 표시)
 
     lo, hi = 0.0, x_max_search
     for _ in range(100):
@@ -120,6 +121,13 @@ def analyze(batch, test_item, x, y, spec_low=95.0, spec_high=105.0,
 
     x_mean, y_mean = np.mean(x), np.mean(y)
     sxx = np.sum((x - x_mean) ** 2)
+    if sxx <= 0:   # 시점이 하나뿐(같은 시점 값만 여럿) → 기울기를 낼 수 없다
+        return RegressionResult(
+            batch, test_item, n, x, y, np.nan, np.nan, np.nan, np.nan,
+            np.nan, spec_low, spec_high, "데이터 부족", None, "-",
+            float(x.max()) if n else 0.0,
+            steps={"note": "시점이 하나뿐이라 회귀선을 그을 수 없습니다(서로 다른 시점 2개 이상 필요)."},
+        )
     sxy = np.sum((x - x_mean) * (y - y_mean))
     syy = np.sum((y - y_mean) ** 2)
 
@@ -149,15 +157,28 @@ def analyze(batch, test_item, x, y, spec_low=95.0, spec_high=105.0,
     else:
         trend = "증가"
 
-    horizon = search_horizon or max(float(x.max()) * 2, 60.0)
+    # 외삽 한도(ICH Q1E 2.4·부록 A): 장기 자료 마지막 시점 X 의 2배, 그리고 X+12개월을 넘지 않는다.
+    # (2026-12-07 사용자 결정 'ICH Q1E 한도 적용' — 예전에는 max(2X, 60)까지 늘려 12개월 자료로 60개월을 냈다)
+    last = float(x.max())
+    horizon = search_horizon or min(last * 2, last + 12.0)
 
     # 규격이 있는 쪽만 검토 (양측/단측 자동) → 더 빠른 시점(보수적) 채택
     has_low = spec_low is not None and not (isinstance(spec_low, float) and np.isnan(spec_low))
     has_high = spec_high is not None and not (isinstance(spec_high, float) and np.isnan(spec_high))
-    cross_low = _find_crossing(spec_low, slope, intercept, x, se_resid,
-                               t_crit, sxx, n, "low", horizon) if has_low else None
-    cross_high = _find_crossing(spec_high, slope, intercept, x, se_resid,
-                                t_crit, sxx, n, "high", horizon) if has_high else None
+    def _start_violates(target, side):
+        v = ci_bound(0.0, slope, intercept, x, se_resid, t_crit, sxx, n, side)
+        return v < target if side == "low" else v > target
+
+    # 어느 한쪽이라도 0개월에서 이미 신뢰구간이 규격 밖이면 유효기간을 내지 않는다.
+    # (예전에는 그쪽만 빼고 반대쪽 규격의 탐색 끝값(60개월)을 유효기간으로 내던 오류 — 2026-12-07)
+    start_bad = ((has_low and not np.isnan(t_crit) and _start_violates(spec_low, "low"))
+                 or (has_high and not np.isnan(t_crit) and _start_violates(spec_high, "high")))
+    cross_low = cross_high = None
+    if not start_bad:
+        cross_low = _find_crossing(spec_low, slope, intercept, x, se_resid,
+                                   t_crit, sxx, n, "low", horizon) if has_low else None
+        cross_high = _find_crossing(spec_high, slope, intercept, x, se_resid,
+                                    t_crit, sxx, n, "high", horizon) if has_high else None
 
     candidates = []
     if cross_low is not None:
@@ -165,10 +186,16 @@ def analyze(batch, test_item, x, y, spec_low=95.0, spec_high=105.0,
     if cross_high is not None:
         candidates.append((cross_high, f"상한 {spec_high} (CI 상한 교차)"))
 
-    if candidates:
-        shelf_life, limiting_side = min(candidates, key=lambda c: c[0])
-    else:
+    if np.isnan(t_crit):
+        shelf_life, limiting_side = None, "산출 불가 (자유도 부족)"
+    elif start_bad:
         shelf_life, limiting_side = None, "시작부터 규격 위반"
+    elif candidates:
+        shelf_life, limiting_side = min(candidates, key=lambda c: c[0])
+        if shelf_life >= horizon:   # 외삽 한도까지 신뢰구간이 규격 안 — 교차가 아니라 한도값이다(≥ 로 표시)
+            limiting_side = f"교차 없음 (외삽 한도 {horizon:g}개월 — ICH Q1E)"
+    else:
+        shelf_life, limiting_side = None, "산출 불가"
 
     steps = {
         "n": n,
@@ -283,12 +310,18 @@ def analyze_dataframe(df, col_map, spec_low=95.0, spec_high=105.0,
             se_pool, df_pool = None, None
 
         label = f"{test}" + (f" [{maj}]" if maj else "")
+        # 외삽 한도는 이 묶음(같은 대분류·시험항목) 장기 자료의 가장 긴 시점으로 정한다(ICH Q1E: 뒷받침하는
+        # 장기 자료 기간 기준). 배치마다 자기 마지막 시점으로 잡으면 갓 들어온 배치(3개월 자료)가 한도값
+        # 6개월로 worst-case 를 정해 버린다(2026-12-07 독립 검토 지적).
+        tmax = pd.to_numeric(gpool[acol], errors="coerce").max()
+        horizon = (min(float(tmax) * 2, float(tmax) + 12.0)
+                   if tmax == tmax and float(tmax) > 0 else None)
         for batch, gb in gpool.groupby(bcol):
             res = analyze(
                 str(batch), label,
                 gb[acol].values, gb[acol_v].values,
                 spec_low=sl, spec_high=sh, conf=conf,
-                se_pool=se_pool, df_pool=df_pool,
+                se_pool=se_pool, df_pool=df_pool, search_horizon=horizon,
             )
             results.append(res)
     return results

@@ -11,7 +11,8 @@ const S = {
   // Stability
   stabTestType: '시판후 안정성시험(Ongoing Stability)', stabProducts: [],
   stabCode: null, stabName: '', stabFromOot: false,
-  specLow: '90', specHigh: '150', method: 'pooled', stabTestItem: null,
+  stabQuery: null, stabOpen: false, stabProdLoading: false, stabNote: '', stabReq: 0, stabProdReq: 0,
+  specLow: '90', specHigh: '150', method: 'pooled', stabTestItem: null, stabTestGroup: null,
   stabData: null, stabLoading: false, stabTables: null, stabTablesKey: '', stabBatch: null,
   // Alarm
   alarm: { policy: '관리이탈만', recipients: [], interval: '매일 07:30', night: true,
@@ -143,17 +144,49 @@ function startGuide(title, steps) {
 }
 
 /* ============================ OOT PAGE ============================ */
+/* 품목 검색(OOT 조회·안정성 공용) — 코드·품목명 어디든 들어 있으면 보이고, 앞에서부터 맞는 것을 먼저 */
+const PRODUCT_SUGGEST_MAX = 10;
+function productMatches(list, query, limit = PRODUCT_SUGGEST_MAX) {
+  const q = (query || '').trim().toLowerCase();
+  const scored = [];
+  for (const p of list || []) {
+    const code = String(p.code || '').toLowerCase(), name = String(p.name || '').toLowerCase();
+    if (!q) { scored.push([3, p]); continue; }
+    if (code.startsWith(q)) scored.push([0, p]);
+    else if (name.startsWith(q)) scored.push([1, p]);
+    else if (code.includes(q) || name.includes(q)) scored.push([2, p]);
+  }
+  scored.sort((a, b) => a[0] - b[0]);
+  return { opts: scored.slice(0, limit).map(s => s[1]), total: scored.length };
+}
+function productDropdownHTML(act, opts, total) {
+  if (!opts.length) return '';
+  const more = total > opts.length ? `<div style="padding:8px 14px;font-size:11.5px;color:#9aa4b4;background:#fafbfd">외 ${(total - opts.length).toLocaleString()}개 — 더 입력해 좁혀 주세요</div>` : '';
+  return `<div style="position:absolute;top:100%;left:0;right:0;margin-top:6px;background:#fff;border:1px solid #dde2ea;border-radius:12px;box-shadow:0 16px 40px rgba(20,30,50,.16);z-index:30;overflow:hidden;max-height:340px;overflow-y:auto">
+    ${opts.map(o => `<div data-act="${act}" data-code="${esc(o.code)}" data-name="${esc(o.name)}" style="display:flex;align-items:center;gap:12px;padding:10px 14px;cursor:pointer;border-bottom:1px solid #f2f4f8" data-hover>
+      <span style="font-family:${MONO};font-weight:600;font-size:13px;color:#E5310F;min-width:52px">${esc(o.code)}</span>
+      <span style="font-size:13.5px;color:#27303f;flex:1">${esc(o.name)}</span></div>`).join('')}${more}
+  </div>`;
+}
+
 function ootDropdown() {
-  const q = (S.query || '').trim().toLowerCase();
   const matchAll = S.code && S.productName && (S.query === S.code || S.query === S.productName);
   if (!S.open || matchAll) return '';
-  const opts = S.ootProducts.filter(p => !q || p.code.includes(q) || p.name.toLowerCase().includes(q)).slice(0, 8);
-  if (!opts.length) return '';
-  return `<div style="position:absolute;top:100%;left:0;right:0;margin-top:6px;background:#fff;border:1px solid #dde2ea;border-radius:12px;box-shadow:0 16px 40px rgba(20,30,50,.16);z-index:30;overflow:hidden;max-height:300px;overflow-y:auto">
-    ${opts.map(o => `<div data-act="pickProduct" data-code="${esc(o.code)}" data-name="${esc(o.name)}" style="display:flex;align-items:center;gap:12px;padding:10px 14px;cursor:pointer;border-bottom:1px solid #f2f4f8" data-hover>
-      <span style="font-family:${MONO};font-weight:600;font-size:13px;color:#E5310F;min-width:52px">${esc(o.code)}</span>
-      <span style="font-size:13.5px;color:#27303f;flex:1">${esc(o.name)}</span></div>`).join('')}
-  </div>`;
+  const { opts, total } = productMatches(S.ootProducts, S.query);
+  return productDropdownHTML('pickProduct', opts, total);
+}
+
+function stabLabel() {
+  if (!S.stabCode) return '';
+  const p = S.stabProducts.find(x => x.code === S.stabCode);
+  const name = (p && p.name) || S.stabName || '';
+  return name ? `${S.stabCode}  ${name}` : S.stabCode;
+}
+function stabDropdown() {
+  if (!S.stabOpen) return '';
+  const q = S.stabQuery == null ? '' : S.stabQuery;   // 아직 입력 전이면 전체(앞 10개)
+  const { opts, total } = productMatches(S.stabProducts, q);
+  return productDropdownHTML('pickStabProduct', opts, total);
 }
 
 function ootLotControls() {
@@ -207,6 +240,14 @@ function excludedNote(lot) {
   return parts.length ? `<div style="font-size:11.5px;color:#9aa4b4;margin-top:6px;line-height:1.5">${parts.map(esc).join('<br>')}</div>` : '';
 }
 
+// 기준선 표본 수(서버 baseN) — n≤10 이면 σ 가 불안정해 관리이탈 판정을 믿기 어렵다(판정은 그대로, 경고만).
+const SMALL_N = 10;
+function baseNTag(it) {
+  if (it.baseN == null) return '';
+  const small = it.baseN <= SMALL_N;
+  return `<span title="이 항목의 평균·σ 를 낸 결과 수" style="margin-left:7px;font-size:10px;font-weight:600;padding:2px 7px;border-radius:999px;white-space:nowrap;${small ? 'background:#fff7ed;color:#c2410c;border:1px solid #fed7aa' : 'background:#f1f5f9;color:#64748b'}">n=${it.baseN}${small ? ' · 표본 부족 — 관리이탈 판정 불가' : ''}</span>`;
+}
+
 // 결과 원문을 어떻게 숫자로 읽었는지(서버 items[].valKind) — 순수 숫자는 꼬리표 없음.
 const VAL_KIND = { '숫자+단위': '단위 떼어 읽음', '불검출': '불검출→0', '정량한계미만': '정량한계 미만→0', '여러값평균': '여러 값 평균' };
 function kindTag(it) {
@@ -234,7 +275,7 @@ function normalItemsTable(lot) {
   if (!items.length) return '';
   const COLS = '2fr 1fr 1fr 1fr .9fr .8fr';
   const rows = items.map(it => `<div style="display:grid;grid-template-columns:${COLS};border-top:1px solid #f2f4f8">
-    <div style="padding:10px 14px;font-size:13px;font-weight:600;color:#27303f">${esc(it.name)}${kindTag(it)}</div>
+    <div style="padding:10px 14px;font-size:13px;font-weight:600;color:#27303f">${esc(it.name)}${kindTag(it)}${baseNTag(it)}</div>
     <div style="padding:10px 14px;text-align:right;font-family:${MONO};font-size:13px;color:#27303f">${fmtVal(it.val)}</div>
     <div style="padding:10px 14px;text-align:right;font-family:${MONO};font-size:12.5px;color:#5b6573">${fmt(it.mean, it.mean != null && it.mean < 10 ? 3 : 1)}</div>
     <div style="padding:10px 14px;text-align:right;font-family:${MONO};font-size:12.5px;color:#5b6573">${fmt(it.sd, it.sd != null && it.sd < 10 ? 3 : 1)}</div>
@@ -249,32 +290,42 @@ function normalItemsTable(lot) {
     <div style="font-size:11px;color:#9aa4b4;margin-top:8px">σ편차 = (결과값 − μ) / σ · ±2σ 이내 정상 · 정성항목(미생물·확인·성상 등)은 σ 판정 대상이 아니라서 제외(값이 모두 같아 σ=0 인 항목 포함)</div></div>`;
 }
 
-// σ가 판정에 쓸 수 있을 만큼 유효한지(0/부동소수점 잡음 방지). 아니면 null.
-// 측정값이 추세선에 완전 일치하면 잔차 se≈0 → σ로 나누면 잡음이 폭증하므로 제외.
-function usableSigma(A, b) {
-  for (const s of [A && A.sigma, b && b.se]) {
-    if (s != null && isFinite(s) && s > 1e-6) return s;
-  }
-  return null;
+// 시점별 판정은 서버(_stab_judge_frame — 한 점 뺀 회귀 예측 잔차)가 낸 tpRows 를 그대로 쓴다.
+// 화면에서 따로 계산하지 않는다(LOT 목록 ⚠·알림·안정성 화면과 같은 값).
+function ootStabRows() {
+  const A = S.ootStabData;
+  if (!A || !A.ok) return [];
+  return (A.tpRows || []).filter(t => !S.lot || String(t.batch) === String(S.lot));
 }
+function tpStatus(t) { return t.judge.startsWith('⚠') ? 'crit' : t.judge.startsWith('주의') ? 'warn' : 'normal'; }
 
 function ootStabSummary() {
   if (!S.ootComp || S.ootStabLoading) return { ready: false };
   const A = S.ootStabData;
   if (!A || !A.ok) return { ready: false };
-  const use = ootStabBatches();
-  if (!use.length) return { ready: false };
+  const rows = ootStabRows();
+  if (!rows.length) return { ready: false };
   let crit = 0, warn = 0, normal = 0;
-  use.forEach(b => {
-    const sg = usableSigma(A, b);
-    b.pts.forEach(p => {
-      if (b.slope != null && sg) {
-        const az = Math.abs((p[1] - (b.intercept + b.slope * p[0])) / sg);
-        if (az > 3) crit++; else if (az > 2) warn++; else normal++;
-      } else normal++;   // σ≈0(추세 완전일치) 또는 회귀불가 → 정상 처리
-    });
-  });
-  return { ready: true, crit, warn, normal, n: crit + warn + normal };
+  rows.forEach(t => { const k = tpStatus(t); if (k === 'crit') crit++; else if (k === 'warn') warn++; else normal++; });
+  return { ready: true, crit, warn, normal, n: rows.length };
+}
+
+// 안정성 LOT 의 회귀 잔차 이탈(서버 stab_lot_flags — LOT 목록 ⚠·알림과 같은 기준). 성분을 고르기 전에도 보인다.
+function stabLotResidBox(lot) {
+  const its = lot.stabItems || [];
+  if (S.lotSummary && S.lotSummary.stabBasis === '산출 실패')
+    return `<div style="margin-top:13px;background:#fff7ed;border:1px solid #fed7aa;border-radius:11px;padding:11px 15px;font-size:12.5px;color:#9a3412">회귀 잔차 판정을 계산하지 못해 LOT ⚠ 표시가 없습니다. 아래에서 성분을 골라 시점별 판정을 확인하세요.</div>`;
+  if (!its.length) return '';
+  const rows = its.slice(0, 12).map(it => {
+    const crit = it.status === '관리이탈';
+    return `<div style="display:flex;gap:10px;align-items:center;margin-top:5px"><span style="font-size:10.5px;font-weight:600;padding:2px 8px;border-radius:999px;background:${crit ? '#fde0e0' : '#fdedc4'};color:${crit ? '#b91c1c' : '#b45309'}">${crit ? '관리이탈' : '주의'}</span>
+      <b style="cursor:pointer;text-decoration:underline dotted" data-act="stabResidItem" data-item="${esc(it.name)}" data-group="${esc(it.group || '')}">${esc(it.name)}</b><span style="color:#8a94a6">${esc(it.group || '')}</span>
+      <span style="font-family:${MONO};color:#46536a">${it.time}개월 · ${fmtVal(it.val)} (추세 ${fmtVal(it.pred)}) · ${sigStr(it.z)}</span></div>`;
+  }).join('');
+  const more = its.length > 12 ? `<div style="margin-top:5px;color:#8a94a6">외 ${its.length - 12}건</div>` : '';
+  return `<div style="margin-top:13px;background:#fff;border:1px solid #e3e7ee;border-radius:11px;padding:12px 15px;font-size:12.5px;color:#27303f">
+    <div style="font-weight:700">이 LOT 의 회귀 잔차 이탈 ${its.length}건</div>
+    <div style="font-size:11.5px;color:#8a94a6;margin-top:2px">그 점을 뺀 배치 추세 예측에서 ±2σ(주의)/±3σ(관리이탈) 벗어난 시점 — 이름을 누르면 아래 관리도에서 그 성분을 봅니다.</div>${rows}${more}</div>`;
 }
 
 function ootStabTpTable() {
@@ -283,43 +334,32 @@ function ootStabTpTable() {
   if (S.ootStabLoading) return box('시점 데이터 불러오는 중…');
   const A = S.ootStabData;
   if (!A || !A.ok) return box(A && A.reason ? esc(A.reason) : '시점 데이터를 산출할 수 없습니다.');
-  const use = ootStabBatches();
-  if (!use.length) return box('선택한 배치의 시점 데이터가 없습니다.');
-  let nOot = 0, nWarn = 0, sigZero = false;
-  const multi = use.length > 1;
-  const rowsHtml = use.flatMap(b => {
-    const sg = usableSigma(A, b);
-    return b.pts.map(p => {
-      const m = p[0], v = p[1];
-      const pred = b.slope != null ? b.intercept + b.slope * m : null;
-      let dev = null, az = 0, judge;
-      if (pred == null) {
-        judge = '판정불가';
-      } else if (!sg) {                    // σ≈0: 측정값이 추세선에 완전 일치 → 정상
-        sigZero = true; judge = '정상';
-      } else {
-        dev = (v - pred) / sg; az = Math.abs(dev);
-        if (az > 3) { nOot++; judge = '⚠ OOT'; } else if (az > 2) { nWarn++; judge = '주의'; } else { judge = '정상'; }
-      }
-      const C = az > 3 ? { fg: '#b91c1c', bg: '#fef2f2', tb: '#fde0e0' } : az > 2 ? { fg: '#b45309', bg: '#fffbeb', tb: '#fdedc4' } : { fg: '#15803d', bg: '#fff', tb: '#ecfdf3' };
-      const devColor = az > 3 ? '#dc2626' : az > 2 ? '#d97706' : '#5b6573';
-      const devTxt = dev == null ? (pred == null ? '—' : '≈0') : (dev >= 0 ? '+' : '−') + Math.abs(dev).toFixed(2) + 'σ';
-      return `<div style="display:grid;grid-template-columns:.8fr 1fr 1fr 1fr 1fr 1.2fr;border-top:1px solid #f2f4f8;background:${C.bg};font-size:12.5px">
-        <div style="padding:10px 12px;font-family:${MONO};color:#5b6573">${multi ? esc(b.batch) : '·'}</div>
-        <div style="padding:10px 12px;text-align:right;font-family:${MONO};color:#27303f">${m}</div>
-        <div style="padding:10px 12px;text-align:right;font-family:${MONO};color:#27303f">${fmt(v, 2)}</div>
-        <div style="padding:10px 12px;text-align:right;font-family:${MONO};color:#5b6573">${pred == null ? '—' : fmt(pred, 2)}</div>
-        <div style="padding:10px 12px;text-align:right;font-family:${MONO};font-weight:600;color:${devColor}">${devTxt}</div>
-        <div style="padding:10px 12px"><span style="font-size:11.5px;font-weight:600;padding:3px 10px;border-radius:999px;background:${C.tb};color:${C.fg}">${judge}</span></div></div>`;
-    });
+  const rows = ootStabRows();
+  if (!rows.length) return box('선택한 배치의 시점 데이터가 없습니다(판정할 수 있는 시점이 없음).');
+  let nOot = 0, nWarn = 0, nShort = 0;
+  const multi = new Set(rows.map(t => t.batch)).size > 1;
+  const rowsHtml = rows.map(t => {
+    const k = tpStatus(t);
+    if (k === 'crit') nOot++; else if (k === 'warn') nWarn++;
+    if (t.basis && t.basis !== '회귀 잔차') nShort++;
+    const C = k === 'crit' ? { fg: '#b91c1c', bg: '#fef2f2', tb: '#fde0e0' } : k === 'warn' ? { fg: '#b45309', bg: '#fffbeb', tb: '#fdedc4' } : { fg: '#15803d', bg: '#fff', tb: '#ecfdf3' };
+    const devColor = k === 'crit' ? '#dc2626' : k === 'warn' ? '#d97706' : '#5b6573';
+    const judge = k === 'crit' ? '⚠ OOT' : k === 'warn' ? '주의' : '정상';
+    const tag = t.basis && t.basis !== '회귀 잔차' ? `<span title="서로 다른 시점이 3개 미만이라 회귀선 대신 전체 평균±σ 로 봄" style="margin-left:6px;font-size:10px;color:#7c3aed">시점 부족</span>` : '';
+    return `<div style="display:grid;grid-template-columns:.8fr 1fr 1fr 1fr 1fr 1.2fr;border-top:1px solid #f2f4f8;background:${C.bg};font-size:12.5px">
+        <div style="padding:10px 12px;font-family:${MONO};color:#5b6573">${multi ? esc(t.batch) : '·'}</div>
+        <div style="padding:10px 12px;text-align:right;font-family:${MONO};color:#27303f">${t.time}</div>
+        <div style="padding:10px 12px;text-align:right;font-family:${MONO};color:#27303f">${fmt(t.meas, 2)}</div>
+        <div style="padding:10px 12px;text-align:right;font-family:${MONO};color:#5b6573">${fmt(t.pred, 2)}</div>
+        <div style="padding:10px 12px;text-align:right;font-family:${MONO};font-weight:600;color:${devColor}">${(t.dev >= 0 ? '+' : '−') + Math.abs(t.dev).toFixed(2)}σ</div>
+        <div style="padding:10px 12px"><span style="font-size:11.5px;font-weight:600;padding:3px 10px;border-radius:999px;background:${C.tb};color:${C.fg}">${judge}</span>${tag}</div></div>`;
   }).join('');
   const ss = 'margin-top:13px;padding:11px 15px;border-radius:11px;font-size:12.5px;font-weight:600';
   const sum = nOot ? `<div style="${ss};background:#fef2f2;color:#b91c1c">⚠ OOT ${nOot}건 — ±3σ 관리한계 이탈. 원인조사 대상.</div>`
-    : nWarn ? `<div style="${ss};background:#fffbeb;color:#b45309">주의 ${nWarn}건 — 추세선 ±2σ~±3σ 구간.</div>`
-      : sigZero ? `<div style="${ss};background:#eef2ff;color:#3730a3">σ≈0 — 측정값이 추세선에 완전 일치(직선). 잔차분산이 0이라 ±2σ/±3σ 관리한계·σ편차 판정은 적용할 수 없어 <b>정상</b> 처리합니다. (규격 이탈 여부는 규격선 기준으로 판단)</div>`
-      : `<div style="${ss};background:#f1fbf4;color:#15803d">시점간 OOT 없음 — 모든 시점이 추세선 ±2σ 이내.</div>`;
+    : nWarn ? `<div style="${ss};background:#fffbeb;color:#b45309">주의 ${nWarn}건 — 추세 예측 ±2σ~±3σ 구간.</div>`
+      : `<div style="${ss};background:#f1fbf4;color:#15803d">시점간 OOT 없음 — 모든 시점이 추세 예측 ±2σ 이내.</div>`;
   return `<div style="margin-top:18px">
-    <div style="display:flex;align-items:center;gap:8px;margin-bottom:11px;flex-wrap:wrap"><span style="font-size:14.5px;font-weight:700">시점별 시험결과</span><span style="font-size:11.5px;color:#9aa4b4">${esc(A.testItem)} · 추세선 대비 ±2σ(주의)/±3σ(관리한계) 판정</span></div>
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:11px;flex-wrap:wrap"><span style="font-size:14.5px;font-weight:700">시점별 시험결과</span><span style="font-size:11.5px;color:#9aa4b4">${esc(A.testItem)} · 각 시점을 뺀 나머지로 그은 그 배치 추세선의 예측값과 비교(±2σ 주의 / ±3σ 관리한계)${nShort ? ' · 시점이 3개 미만인 배치는 전체 평균±σ' : ''}</span></div>
     <div style="border:1px solid #e7ebf1;border-radius:12px;overflow:hidden">
       <div style="display:grid;grid-template-columns:.8fr 1fr 1fr 1fr 1fr 1.2fr;background:#f5f7fa;border-bottom:1px solid #e7ebf1;font-size:11px;font-weight:600;color:#8a94a6">
         <div style="padding:9px 12px">배치</div><div style="padding:9px 12px;text-align:right">시점(개월)</div><div style="padding:9px 12px;text-align:right">측정값</div><div style="padding:9px 12px;text-align:right">추세예측</div><div style="padding:9px 12px;text-align:right">σ편차</div><div style="padding:9px 12px">판정</div></div>
@@ -346,12 +386,12 @@ function ootResults() {
   const sm = stab ? ootStabSummary() : null;
   let kpiVals, lastKpi;
   if (stab && sm && sm.ready) { kpiVals = { crit: sm.crit, warn: sm.warn, normal: sm.normal }; lastKpi = ['시점 수', sm.n, '#94a3b8']; }
-  else if (stab) { kpiVals = { crit: 0, warn: 0, normal: 0 }; lastKpi = ['시점 수', 0, '#94a3b8']; }
+  else if (stab) { kpiVals = { crit: lot.stabCrit || 0, warn: lot.stabWarn || 0, normal: 0 }; lastKpi = ['시점 수', '—', '#94a3b8']; }
   else { kpiVals = { crit: lot.crit, trend: lot.trend || 0, warn: lot.warn, normal: lot.normal }; lastKpi = ['정성 제외', lot.qual, '#94a3b8']; }
   const trendN = kpiVals.trend || 0;
   const st = kpiVals.crit > 0 ? 'red' : (kpiVals.warn > 0 || trendN > 0) ? 'yellow' : 'green';
   const TH = { red: { bg: '#fef4f4', bd: '#f6c9c9', fg: '#b91c1c' }, yellow: { bg: '#fffcf2', bd: '#f3dd9f', fg: '#b45309' }, green: { bg: '#f1fbf4', bd: '#bcecca', fg: '#15803d' } }[st];
-  const headline = (stab && !(sm && sm.ready))
+  const headline = (stab && !(sm && sm.ready) && !kpiVals.crit && !kpiVals.warn)
     ? '성분(시험항목)을 선택하면 시점별 판정이 표시됩니다'
     : st === 'red' ? `관리이탈 ${kpiVals.crit}건 — 확인 필요`
       : st === 'yellow' ? (trendN > 0 && kpiVals.warn === 0 ? `경향이탈 ${trendN}건 발생` : `주의 ${kpiVals.warn}건${trendN > 0 ? ' · 경향 ' + trendN + '건' : ''} 발생`)
@@ -375,7 +415,7 @@ function ootResults() {
         : '주의 · ±2σ~±3σ';
     return `<div style="display:block;background:${C.bg};border:1px solid ${C.bd};border-radius:13px;padding:16px 17px">
       <div style="display:flex;align-items:center;gap:10px"><span style="width:10px;height:10px;border-radius:50%;flex:0 0 auto;background:${C.dot}"></span>
-        <span style="font-size:15px;font-weight:600">${esc(it.name)}${kindTag(it)}</span>
+        <span style="font-size:15px;font-weight:600">${esc(it.name)}${kindTag(it)}${baseNTag(it)}</span>
         <span style="margin-left:auto;font-size:11.5px;font-weight:600;padding:4px 11px;border-radius:999px;background:${C.tagBg};color:${C.tagFg}">${esc(tagTxt)}</span></div>
       <div style="display:flex;align-items:baseline;gap:20px;margin-top:12px;flex-wrap:wrap">
         <div><span style="font-size:11px;color:#8a94a6;margin-right:7px">결과값</span><span style="font-family:${MONO};font-size:23px;font-weight:600;color:#27303f">${fmtVal(it.val)}</span></div>
@@ -412,7 +452,7 @@ function ootResults() {
       <button data-act="jumpStab" style="display:flex;align-items:center;gap:8px;padding:9px 15px;border:1.5px solid #E5310F;border-radius:10px;background:#fff;color:#E5310F;font-size:12.5px;font-weight:600;cursor:pointer">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#E5310F" stroke-width="2"><path d="M3 3v18h18"></path><path d="m19 7-6 7-4-3-4 5"></path></svg>이 품목 안정성 분석</button></div>
     ${sampleBanner}${stageEventsBox()}${lotStageNote(lot)}
-    ${isStabType(S.ootTestType) ? ootStabTpTable() : ootBlock + normalItemsTable(lot)}`;
+    ${isStabType(S.ootTestType) ? stabLotResidBox(lot) + ootStabTpTable() : ootBlock + normalItemsTable(lot)}`;
 }
 
 function ootRail() {
@@ -490,7 +530,9 @@ async function loadOotStab() {
   if (S.ootStabKey === key && S.ootStabData) { renderOotCompChart(); return; }
   S.ootStabKey = key; S.ootStabLoading = true; renderOotCompChart();
   try {
-    const p = new URLSearchParams({ code: S.code, test_type: S.ootTestType, test_item: ootCompItem(S.ootComp).name, method: 'pooled' });
+    const ci = ootCompItem(S.ootComp);
+    const p = new URLSearchParams({ code: S.code, test_type: S.ootTestType, test_item: ci.name, method: 'pooled' });
+    if (ci.group) p.set('test_group', ci.group);   // 같은 이름이 다른 대분류에도 있으면 섞지 않게(D-3①)
     if (S.specLow) p.set('spec_low', S.specLow);
     if (S.specHigh) p.set('spec_high', S.specHigh);
     S.ootStabData = await getJSON('/api/stability?' + p);
@@ -518,16 +560,17 @@ function buildOotStabPlotly() {
   const xMax = ticks[ticks.length - 1] + (step === 3 ? 0.6 : 1.5);
   const sigma = A.sigma;
   const data = [];
+  // 점의 판정 색은 서버 tpRows(한 점 뺀 회귀 예측 잔차)를 그대로 쓴다 — 고정 ±2σ/±3σ 띠는 그 판정과
+  // 맞지 않아(점마다 예측 범위가 다름) 그리지 않는다(2026-12-07 독립 검토).
+  const judged = new Map((A.tpRows || []).map(t => [`${t.batch}|${t.time}|${fmt(t.meas, 2)}`, t]));
   use.forEach(b => {
-    data.push({ x: b.pts.map(p => p[0]), y: b.pts.map(p => p[1]), mode: 'markers+text', text: b.pts.map(p => fmt(p[1], 1)), textposition: 'top center', textfont: { size: 10, color: '#46536a' }, marker: { color: b.color || '#2a78d6', size: 9, line: { color: '#fff', width: 1.3 } }, type: 'scatter', name: '배치 ' + b.batch, hovertemplate: `배치 ${b.batch}<br>%{x}개월 · %{y}<extra></extra>` });
+    const st = b.pts.map(p => { const t = judged.get(`${b.batch}|${Math.round(p[0] * 10) / 10}|${fmt(p[1], 2)}`); return t ? tpStatus(t) : 'normal'; });
+    const dev = b.pts.map(p => { const t = judged.get(`${b.batch}|${Math.round(p[0] * 10) / 10}|${fmt(p[1], 2)}`); return t ? (t.dev >= 0 ? '+' : '−') + Math.abs(t.dev).toFixed(2) + 'σ' : '—'; });
+    const lineColor = st.map(() => '#fff');
+    data.push({ x: b.pts.map(p => p[0]), y: b.pts.map(p => p[1]), customdata: dev, mode: 'markers+text', text: b.pts.map(p => fmt(p[1], 1)), textposition: 'top center', textfont: { size: 10, color: '#46536a' }, marker: { color: st.map(k => k === 'crit' ? '#dc2626' : k === 'warn' ? '#f59e0b' : (b.color || '#2a78d6')), symbol: st.map(k => k === 'normal' ? 'circle' : 'diamond'), size: st.map(k => k === 'normal' ? 9 : 14), line: { color: lineColor, width: 1.3 } }, type: 'scatter', name: '배치 ' + b.batch, hovertemplate: `배치 ${b.batch}<br>%{x}개월 · %{y}<br>추세 예측 대비 %{customdata}<extra></extra>` });
     if (b.slope != null) {
       const xb = b.lastT || Math.max(...b.pts.map(p => p[0]));
       data.push({ x: [0, xb], y: [b.intercept, b.intercept + b.slope * xb], mode: 'lines', line: { color: b.color || '#2a78d6', width: 2 }, hoverinfo: 'skip', showlegend: false, type: 'scatter' });
-      const sg = usableSigma(A, b);   // σ≈0이면 밴드가 추세선에 붙어 무의미 → 생략
-      if (sg) {
-        const seg = (k, c, d) => data.push({ x: [0, xb], y: [b.intercept + k * sg, b.intercept + b.slope * xb + k * sg], mode: 'lines', line: { color: c, width: 1, dash: d }, hoverinfo: 'skip', showlegend: false, type: 'scatter' });
-        seg(2, '#eda100', 'dash'); seg(-2, '#eda100', 'dash'); seg(3, '#7c6fdd', 'dot'); seg(-3, '#7c6fdd', 'dot');
-      }
     }
   });
   const shapes = [];
@@ -547,7 +590,7 @@ function ootCompStabSection() {
       <div style="position:relative">
         <select data-act="ootComp" style="appearance:none;padding:9px 32px 9px 12px;border:1px solid #d7dce4;border-radius:9px;font-size:13px;font-weight:600;color:#27303f;background:#fff;cursor:pointer;min-width:220px">${opts}</select>
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#9aa4b4" stroke-width="2.2" style="position:absolute;right:11px;top:50%;transform:translateY(-50%);pointer-events:none"><path d="m6 9 6 6 6-6"></path></svg></div>
-      <span style="font-size:11.5px;color:#9aa4b4">${esc(lotNote)} · 시점(개월)별 추세 ±2σ/±3σ · ${esc(S.ootTestType)}</span></div>`;
+      <span style="font-size:11.5px;color:#9aa4b4">${esc(lotNote)} · 시점(개월)별 추세 · ◆ = 이탈한 시점 · ${esc(S.ootTestType)}</span></div>`;
   if (!S.ootComp) {
     return `<div style="background:#fff;border:1px solid #dfe4ec;border-radius:16px;box-shadow:0 1px 3px rgba(20,30,50,.05);padding:18px 22px;margin-top:18px">${sel}</div>`;
   }
@@ -562,13 +605,13 @@ function ootCompStabSection() {
       ${tile('최소값', fmt(pts.length ? Math.min(...pts) : null, 2))}
       ${tile('최대값', fmt(pts.length ? Math.max(...pts) : null, 2))}
       ${tile('평균값', fmt(pts.length ? pts.reduce((a, c) => a + c, 0) / pts.length : null, 2))}
-      ${tile('표준편차 σ', (A.sigma != null && A.sigma > 1e-6) ? fmt(A.sigma, 3) : '≈0', '#6d28d9')}
+      ${tile('잔차 σ(통합)', (A.sigma != null && A.sigma > 1e-6) ? fmt(A.sigma, 3) : '≈0', '#6d28d9')}
       ${tile('시점 수', pts.length)}</div>`;
     legend = `<div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:6px;font-size:11.5px;color:#5b6573">
       <span style="display:flex;align-items:center;gap:5px"><span style="width:9px;height:9px;border-radius:50%;background:#2a78d6"></span>측정값</span>
       <span style="display:flex;align-items:center;gap:5px"><span style="width:14px;height:0;border-top:2px solid #2a78d6"></span>추세선</span>
-      <span style="display:flex;align-items:center;gap:5px"><span style="width:14px;height:0;border-top:2px dashed #eda100"></span>±2σ 주의</span>
-      <span style="display:flex;align-items:center;gap:5px"><span style="width:14px;height:0;border-top:2px dotted #7c6fdd"></span>±3σ 관리한계</span>
+      <span style="display:flex;align-items:center;gap:5px"><span style="width:10px;height:10px;transform:rotate(45deg);background:#f59e0b"></span>주의(±2σ~3σ)</span>
+      <span style="display:flex;align-items:center;gap:5px"><span style="width:10px;height:10px;transform:rotate(45deg);background:#dc2626"></span>관리이탈(±3σ 밖) — 그 점을 뺀 추세 예측 기준</span>
       <span style="display:flex;align-items:center;gap:5px"><span style="width:14px;height:0;border-top:2px dashed #dc2626"></span>규격</span></div>`;
   }
   const body = S.ootStabLoading ? `<div style="padding:48px;text-align:center;color:#9aa4b4">시점 데이터 불러오는 중…</div>`
@@ -869,6 +912,7 @@ function stabComparisonTable() {
 }
 
 // 유효기간 '산출불가' 사유 (표시 전용 — 계산값은 변경하지 않음)
+function isCensored(r) { return !!(r && r.limit && /^교차 없음/.test(r.limit)); }   // 외삽 한도까지 교차 없음 → '≥'
 function isAccelLimit(r) { return !!(r.limit && /가속/.test(r.limit)); }
 function shelfNoteText(r) {
   if (isAccelLimit(r))
@@ -879,10 +923,17 @@ function shelfNoteText(r) {
   return r.limit ? ('산출 조건 미충족 — ' + r.limit) : '산출 조건 미충족';
 }
 function shelfCell(r) {
-  if (r.shelf != null) return `<span style="color:#15803d">${r.shelf.toFixed(1)}</span>`;
+  if (r.shelf != null) return `<span style="color:#15803d" title="${esc(r.limit || '')}">${isCensored(r) ? '≥' : ''}${r.shelf.toFixed(1)}</span>`;
   const why = shelfNoteText(r);
   const label = isAccelLimit(r) ? '해당없음*' : '산출불가*';
   return `<span title="${esc(why)}" style="cursor:help;color:#b45309;border-bottom:1px dotted #b45309">${label}</span>`;
+}
+
+function stabHeadline(worst, A, noShelf) {
+  if (worst && A.worstCensored) return `${worst.shelf.toFixed(1)}개월 이상 — 외삽 한도(ICH Q1E: 마지막 시점의 2배 · +12개월 이내)까지 신뢰구간이 규격 안`;
+  if (worst) return worst.shelf.toFixed(1) + '개월까지 안정성 유효';
+  if (noShelf.some(b => b.limit === '시작부터 규격 위반')) return '유효기간 산출 불가 — 0개월부터 신뢰구간이 규격 밖';
+  return noShelf.length ? '유효기간 산출 불가' : '유효기간 산출 불가 — 회귀 자료 부족';
 }
 
 function stabSummaryTable() {
@@ -947,7 +998,6 @@ function stabPage() {
     <div style="font-size:12.5px;color:#9aa4b4;margin-top:7px">${sourceLabel()} · <span style="font-family:${MONO}">의뢰 특이사항</span> → 시점(개월) · 함량 = <span style="font-family:${MONO}">LOT결과_0제외</span></div></div>`
     + stepGuide(['시험종류·품목 선택', '규격·방식 설정', '결과·엑셀 확인'], (A && A.ok) ? 2 : (S.stabCode ? 1 : 0));
 
-  const prodOptions = S.stabProducts.map(p => `<option value="${esc(p.code)}" ${p.code === S.stabCode ? 'selected' : ''}>${esc(p.code)}  ${esc(p.name)}</option>`).join('');
   const methodChips = [['pooled', '통합 (ICH Q1E)'], ['independent', '배치별 독립']].map(([k, l]) => {
     const sel = S.method === k, b = `font-size:12px;font-weight:600;padding:6px 13px;border-radius:7px;cursor:pointer;border:none`;
     return `<button data-act="method" data-method="${k}" style="${b};${sel ? 'background:#fff;color:#27303f;box-shadow:0 1px 2px rgba(20,30,50,.12)' : 'background:transparent;color:#7a8699'}">${l}</button>`;
@@ -955,14 +1005,17 @@ function stabPage() {
   const methodHint = S.method === 'pooled' ? '같은 성분의 여러 배치 오차를 통합해 자유도를 확보합니다(미니탭 일치·권장).' : '각 배치 데이터만으로 계산 — 시점이 적으면 보수적으로(짧게) 산출됩니다.';
   const itemOptions = A && A.ok ? A.testItems.map(t => `<option value="${esc(t)}" ${t === A.testItem ? 'selected' : ''}>${esc(t)}</option>`).join('') : '';
 
-  const control = `<div style="background:#fff;border:1px solid #dfe4ec;border-radius:16px;box-shadow:0 1px 3px rgba(20,30,50,.05);overflow:hidden">
+  // 품목 검색 목록이 칸 밖으로 펼쳐지므로 overflow:hidden 을 쓰지 않는다(아래 띠는 모서리만 둥글게)
+  const control = `<div style="background:#fff;border:1px solid #dfe4ec;border-radius:16px;box-shadow:0 1px 3px rgba(20,30,50,.05);position:relative;z-index:5">
     <div style="padding:18px 22px;display:flex;gap:22px;flex-wrap:wrap;align-items:flex-end">
       <div style="flex:1 1 230px;min-width:200px"><span style="font-size:11px;font-weight:600;color:#8a94a6;margin-bottom:7px;display:block">시험종류</span>
         <div style="position:relative"><select data-act="stabTestType" style="width:100%;padding:11px 36px 11px 13px;border:1px solid #d7dce4;border-radius:10px;font-size:13.5px;font-weight:600;color:#27303f;background:#fff;appearance:none;cursor:pointer">${(S.stabTestTypes || STAB_TYPES_FALLBACK).map(t => `<option ${t === S.stabTestType ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#9aa4b4" stroke-width="2.2" style="position:absolute;right:12px;top:50%;transform:translateY(-50%);pointer-events:none"><path d="m6 9 6 6 6-6"></path></svg></div></div>
-      <div style="flex:1 1 320px;min-width:240px"><span style="font-size:11px;font-weight:600;color:#8a94a6;margin-bottom:7px;display:block">품목</span>
-        <div style="position:relative"><select data-act="stabProduct" style="width:100%;padding:11px 36px 11px 13px;border:1px solid #d7dce4;border-radius:10px;font-size:13.5px;font-weight:600;color:#27303f;background:#fff;appearance:none;cursor:pointer">${prodOptions || '<option>로딩…</option>'}</select>
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#9aa4b4" stroke-width="2.2" style="position:absolute;right:12px;top:50%;transform:translateY(-50%);pointer-events:none"><path d="m6 9 6 6 6-6"></path></svg></div></div>
+      <div style="flex:1 1 320px;min-width:240px;position:relative"><span style="font-size:11px;font-weight:600;color:#8a94a6;margin-bottom:7px;display:flex;gap:7px;align-items:center">품목${S.stabProdLoading
+          ? `<span style="display:inline-flex;align-items:center;gap:5px;background:#fff4ef;color:#E5310F;font-weight:600;padding:1px 8px;border-radius:5px;font-size:10px">${spinnerHTML(9)}품목 불러오는 중…</span>`
+          : `<span style="background:#fdece8;color:#E5310F;font-weight:600;padding:1px 7px;border-radius:5px;font-size:10px">검색형 · ${S.stabProducts.length.toLocaleString()}개</span>`}</span>
+        <input id="stab-search" value="${esc(S.stabQuery == null ? stabLabel() : S.stabQuery)}" placeholder="${S.stabProdLoading ? '품목 목록을 불러오는 중입니다…' : '코드 또는 품목명 입력 (예: 21039)'}" autocomplete="off" style="width:100%;padding:11px 13px;border:1px solid #d7dce4;border-radius:10px;font-size:13.5px;font-weight:600;font-family:${MONO};color:#27303f;outline:none;background:#fff">
+        <div id="stab-dropdown">${stabDropdown()}</div></div>
       <div style="flex:0 0 auto"><span style="font-size:11px;font-weight:600;color:#8a94a6;margin-bottom:7px;display:block">함량 규격 (자동)</span>
         ${A && A.ok
           ? `<div style="display:flex;align-items:center;height:42px;padding:0 16px;border:1px solid #e7ebf1;border-radius:10px;background:#f5f7fa;font-family:${MONO};font-size:13.5px;font-weight:600;color:#27303f;white-space:nowrap">${esc(A.specText || '—')}</div>`
@@ -971,20 +1024,23 @@ function stabPage() {
           <span style="color:#b8c0cc;font-weight:600">~</span>
           <input data-act="specHigh" value="${esc(S.specHigh)}" style="width:72px;padding:10px 11px;border:1px solid #d7dce4;border-radius:10px;font-size:13.5px;font-family:${MONO};text-align:center;outline:none"></div>`}</div>
     </div>
-    <div style="border-top:1px solid #eef1f5;background:#fafbfd;padding:14px 22px;display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+    <div style="border-top:1px solid #eef1f5;background:#fafbfd;padding:14px 22px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;border-radius:0 0 16px 16px">
       <span style="font-size:11px;font-weight:600;color:#8a94a6">분석 방식</span>
       <div style="display:flex;gap:3px;background:#eef1f6;border:1px solid #e2e7ef;border-radius:9px;padding:3px">${methodChips}</div>
       <span style="font-size:11.5px;color:#9aa4b4;line-height:1.5;flex:1 1 240px;min-width:200px">${methodHint}</span>
       ${A && A.ok ? `<div style="display:flex;align-items:center;gap:8px;margin-left:auto"><span style="font-size:11px;font-weight:600;color:#8a94a6">시험항목</span>
-        <select data-act="testItem" style="padding:7px 28px 7px 10px;border:1px solid #d7dce4;border-radius:8px;font-size:12px;font-weight:600;color:#27303f;background:#fff;appearance:none;cursor:pointer">${itemOptions}</select></div>` : ''}
-    </div></div>`;
+        <select data-act="testItem" style="padding:7px 28px 7px 10px;border:1px solid #d7dce4;border-radius:8px;font-size:12px;font-weight:600;color:#27303f;background:#fff;appearance:none;cursor:pointer">${itemOptions}</select>${A.testGroups ? `<select data-act="testGroup" title="같은 시험항목 이름이 여러 대분류에 있습니다 — 하나씩 봅니다" style="margin-left:6px;padding:7px 10px;border:1px solid #d7dce4;border-radius:8px;font-size:12px;font-weight:600;color:#27303f;background:#fff;cursor:pointer">${A.testGroups.map(g => `<option value="${esc(g)}" ${g === A.testGroup ? 'selected' : ''}>${esc(g || '(대분류 없음)')}</option>`).join('')}</select>` : ''}</div>` : ''}
+    </div></div>`
+    + (S.stabNote ? `<div style="margin-top:12px;background:#fff8eb;border:1px solid #f3d9a4;color:#8a5a00;border-radius:12px;padding:11px 15px;font-size:12.5px;line-height:1.55">${esc(S.stabNote)}</div>` : '');
 
   if (S.stabLoading) return `<div style="padding:26px 30px 60px;max-width:1320px;width:100%">${head}${control}<div style="padding:60px;text-align:center;color:#9aa4b4">분석 중…</div></div>`;
   if (!A || !A.ok) return `<div style="padding:26px 30px 60px;max-width:1320px;width:100%">${head}${control}<div style="background:#fff;border:1px dashed #cfd6e0;border-radius:16px;padding:48px;text-align:center;margin-top:18px;color:#9aa4b4;font-size:14px">${A ? esc(A.reason || '분석 불가') : '품목을 선택하세요.'}</div></div>`;
 
   const worst = A.worst;
   const accel = !!A.accelerated;   // 가속: 6개월 종료 → 유효기간 산출 대상 아님
-  const bGood = !!worst || accel;
+  const noShelf = A.noShelf || [];   // 유효기간을 못 낸 배치 — worst-case 에서 빠진다
+  const startBad = noShelf.filter(b => b.limit === '시작부터 규격 위반');
+  const bGood = (!!worst && !startBad.length) || accel;
   const bTH = accel
     ? { bg: '#eef2ff', bd: '#c7d2fe', fg: '#3730a3', tile: '#e0e7ff', icon: '#4f46e5' }
     : (bGood ? { bg: '#f1fbf4', bd: '#bcecca', fg: '#15803d', tile: '#cdf2da', icon: '#16a34a' } : { bg: '#fef4f4', bd: '#f6c9c9', fg: '#b91c1c', tile: '#fde0e0', icon: '#dc2626' });
@@ -997,13 +1053,15 @@ function stabPage() {
   const banner = `<div style="display:flex;gap:18px;align-items:center;padding:22px 24px;border-radius:16px;margin-top:18px;border:1px solid ${bTH.bd};background:${bTH.bg};box-shadow:0 1px 3px rgba(20,30,50,.05);flex-wrap:wrap">
     <div style="width:48px;height:48px;border-radius:13px;display:flex;align-items:center;justify-content:center;flex:0 0 auto;background:${bTH.tile}"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="${bTH.icon}" stroke-width="2.2"><path d="M5 12.5 10 17.5 19.5 7"></path></svg></div>
     <div style="flex:1;min-width:200px"><div style="font-size:11.5px;font-weight:600;color:#8a94a6;margin-bottom:5px">${accel ? '가속 안정성시험 · 6개월 종료' : '종합 판정 · worst-case'}</div>
-      <div style="color:${bTH.fg};font-size:24px;font-weight:700;letter-spacing:-.015em;line-height:1.2">${accel ? '유효기간 산출 대상 아님' : (worst ? worst.shelf.toFixed(1) + '개월까지 안정성 유효' : '측정기간 내 규격 이탈 없음(적합)')}</div>
+      <div style="color:${bTH.fg};font-size:24px;font-weight:700;letter-spacing:-.015em;line-height:1.2">${accel ? '유효기간 산출 대상 아님' : stabHeadline(worst, A, noShelf)}</div>
       <div style="font-size:13px;color:#5b6573;margin-top:7px">${accel
         ? esc(A.accelNote || '가속시험은 유의적 변화(significant change) 평가용이며, 저장수명은 장기 안정성시험으로 산출합니다. (ICH Q1A/Q1E)')
-        : `제한 배치 <span style="font-family:${MONO};font-weight:600">${worst ? esc(worst.batch) : '—'}</span> · ${esc(A.testItem)} · ${worst ? '규격하한 ' + (A.specLow != null ? A.specLow : '—') + ' (CI 하한 교차)' : '추세·σ만 표시'}`}</div>
-      ${shortWarn ? `<div style="margin-top:9px;display:inline-flex;align-items:center;gap:7px;background:#fffbeb;border:1px solid #f3dd9f;color:#b45309;font-size:12px;font-weight:600;padding:5px 11px;border-radius:9px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#d97706" stroke-width="2.2"><path d="M10.3 3.9 2.7 17a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"></path><path d="M12 9v4"></path><circle cx="12" cy="16.5" r=".5" fill="#d97706"></circle></svg>추정 저장수명(${worst.shelf.toFixed(1)}개월)이 허가 유효기간(${A.approvedMonths}개월)보다 짧습니다 — CI 기준 라벨 미충족 가능</div>` : ''}</div>
+        : `제한 배치 <span style="font-family:${MONO};font-weight:600">${worst ? esc(worst.batch) : '—'}</span> · ${esc(A.testItem)} · ${worst ? esc(worst.limit || '') : '유효기간을 낸 배치 없음'}`}</div>
+      ${!accel && noShelf.length ? `<div style="margin-top:9px;font-size:12px;line-height:1.55;color:${startBad.length ? '#b91c1c' : '#8a5a00'}">유효기간을 내지 못한 배치 ${noShelf.length}개(worst-case 에서 빠짐): ${noShelf.map(b => `<span style="font-family:${MONO}">${esc(b.batch)}</span> — ${esc(b.limit === '시작부터 규격 위반' ? '0개월에서 이미 신뢰구간이 규격 밖' : b.limit)}`).join(', ')}</div>` : ''}
+      ${!accel && A.shortBatches ? `<div style="margin-top:4px;font-size:11.5px;color:#8a94a6">시점이 모자라 회귀하지 못한 배치 ${A.shortBatches}개는 판정에서 빠졌습니다.</div>` : ''}
+      ${shortWarn ? `<div style="margin-top:9px;display:inline-flex;align-items:center;gap:7px;background:#fffbeb;border:1px solid #f3dd9f;color:#b45309;font-size:12px;font-weight:600;padding:5px 11px;border-radius:9px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#d97706" stroke-width="2.2"><path d="M10.3 3.9 2.7 17a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"></path><path d="M12 9v4"></path><circle cx="12" cy="16.5" r=".5" fill="#d97706"></circle></svg>${A.worstCensored ? `지금 자료로는 외삽 한도(${worst.shelf.toFixed(1)}개월)까지만 뒷받침됩니다 — 허가 유효기간(${A.approvedMonths}개월)을 뒷받침하려면 더 긴 시점의 자료가 필요합니다(ICH Q1E)` : `추정 저장수명(${worst.shelf.toFixed(1)}개월)이 허가 유효기간(${A.approvedMonths}개월)보다 짧습니다 — CI 기준 라벨 미충족 가능`}</div>` : ''}</div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-self:stretch">
-      ${skpiBox('추정 저장수명', accel ? '해당없음' : (worst ? worst.shelf.toFixed(1) : '—'), accel ? '#4f46e5' : shelfKpiColor, accel ? 13 : 19)}
+      ${skpiBox('추정 저장수명', accel ? '해당없음' : (worst ? (A.worstCensored ? '≥' : '') + worst.shelf.toFixed(1) : '—'), accel ? '#4f46e5' : shelfKpiColor, accel ? 13 : 19)}
       <div style="${skpi}"><div style="font-size:10.5px;color:#8a94a6;margin-bottom:3px">허가 유효기간</div><div style="font-family:${MONO};font-size:${accel ? 13 : 19}px;font-weight:600;color:#5b6573">${accel ? '해당없음' : apprStr}</div></div>
       ${skpiBox('배치 수', A.batchCount, '#27303f')}
       <div style="${skpi}"><div style="font-size:10.5px;color:#8a94a6;margin-bottom:3px">추세</div><div style="font-size:15px;font-weight:600;color:#d97706;padding-top:3px">${worst ? esc(worst.trend) : '—'}</div></div>
@@ -1080,7 +1138,7 @@ function stabPage() {
   const batchCards = A.batches.map(b => {
     const isW = worst && b.batch === worst.batch;
     const bShort = b.shelf != null && b.approved != null && b.shelf < b.approved;
-    const shelfText = b.shelf != null ? b.shelf.toFixed(1) + '개월' : '산출불가';
+    const shelfText = b.shelf != null ? (isCensored(b) ? '≥' : '') + b.shelf.toFixed(1) + '개월' : '산출불가';
     const shelfColor = bShort ? '#dc2626' : (b.shelf != null ? (isW ? '#b45309' : '#15803d') : '#9aa4b4');
     return `<div style="background:#fff;border:1px solid ${isW ? '#f3dd9f' : '#dfe4ec'};border-radius:14px;padding:15px 17px;box-shadow:0 1px 3px rgba(20,30,50,.05)">
       <div style="display:flex;align-items:center;gap:9px;margin-bottom:12px"><span style="width:10px;height:10px;border-radius:50%;flex:0 0 auto;background:${b.color}"></span><span style="font-family:${MONO};font-size:14px;font-weight:600">${esc(b.batch)}</span>
@@ -1108,7 +1166,8 @@ function stabPage() {
     const oot = t.judge.startsWith('⚠'), warn = t.judge.startsWith('주의');
     const C = oot ? { bg: '#fef2f2', fg: '#b91c1c', tb: '#fde0e0' } : warn ? { bg: '#fffbeb', fg: '#b45309', tb: '#fdedc4' } : { bg: '#fff', fg: '#15803d', tb: '#ecfdf3' };
     const devColor = oot ? '#dc2626' : warn ? '#d97706' : '#5b6573';
-    return `<div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr 1.3fr;border-top:1px solid #f2f4f8;background:${C.bg}">
+    return `<div style="display:grid;grid-template-columns:.9fr 1fr 1fr 1fr 1fr 1.3fr;border-top:1px solid #f2f4f8;background:${C.bg}">
+      <div style="padding:10px 14px;font-family:${MONO};color:#5b6573">${esc(t.batch == null ? A.tpBatch : t.batch)}</div>
       <div style="padding:10px 14px;text-align:right;font-family:${MONO};color:#27303f">${t.time}</div>
       <div style="padding:10px 14px;text-align:right;font-family:${MONO};color:#27303f">${t.meas}</div>
       <div style="padding:10px 14px;text-align:right;font-family:${MONO};color:#5b6573">${t.pred}</div>
@@ -1121,11 +1180,11 @@ function stabPage() {
   else if (A.nWarn) { sum = `주의 ${A.nWarn}건 — 2~3σ 구간. 모니터링 필요.`; sumStyle = sumBase + 'background:#fffbeb;color:#b45309'; }
   else { const mx = A.tpRows.length ? Math.max(...A.tpRows.map(t => Math.abs(t.dev))) : 0; sum = `OOT 없음 — 모든 시점이 ±2σ 이내 (최대 편차 ${mx.toFixed(2)}σ).`; sumStyle = sumBase + 'background:#f1fbf4;color:#15803d'; }
   const tpTable = `<div style="background:#fff;border:1px solid #dfe4ec;border-radius:16px;box-shadow:0 1px 3px rgba(20,30,50,.05);padding:18px 22px;margin-top:18px">
-    <div style="display:flex;align-items:center;gap:9px;margin-bottom:4px;flex-wrap:wrap"><span style="font-size:14.5px;font-weight:700">시점간 OOT 판정</span><span style="font-size:11.5px;color:#9aa4b4">추세선 ±2σ 주의 / ±3σ 관리한계 · σ = ${A.sigma == null ? '—' : A.sigma} (${esc(A.sigmaBase)})</span><span style="margin-left:auto;font-family:${MONO};font-size:11px;font-weight:600;color:#5b6573;background:#eef1f5;padding:2px 8px;border-radius:6px">배치 ${esc(A.tpBatch)}</span></div>
-    <div style="font-size:12px;color:#8a94a6;margin-bottom:14px;line-height:1.5">각 시점이 자기 추세선에서 얼마나 벗어났는지 봅니다. OOT(추세 이탈)와 OOS(규격 이탈)는 별개이며, 규격 안이어도 ±3σ를 벗어나면 조사 대상입니다.</div>
+    <div style="display:flex;align-items:center;gap:9px;margin-bottom:4px;flex-wrap:wrap"><span style="font-size:14.5px;font-weight:700">시점간 OOT 판정</span><span style="font-size:11.5px;color:#9aa4b4">추세 예측 ±2σ 주의 / ±3σ 관리한계 · 통합 잔차 σ = ${A.sigma == null ? '—' : A.sigma} (${esc(A.sigmaBase)} — 점마다 그 점을 빼고 다시 내어 예측 범위로 나눔)</span><span style="margin-left:auto;font-family:${MONO};font-size:11px;font-weight:600;color:#5b6573;background:#eef1f5;padding:2px 8px;border-radius:6px">배치 ${esc(A.tpBatch)}</span></div>
+    <div style="font-size:12px;color:#8a94a6;margin-bottom:14px;line-height:1.5">모든 배치의 각 시점을, 그 시점을 뺀 나머지로 그은 그 배치 추세선의 예측값과 비교합니다(OOT 조회·LOT 목록 ⚠·알림과 같은 기준 — 시간에 따른 감소 자체는 OOT 가 아님. 서로 다른 시점이 3개 미만인 배치는 전체 평균±σ). OOT(추세 이탈)와 OOS(규격 이탈)는 별개이며, 규격 안이어도 ±3σ를 벗어나면 조사 대상입니다.</div>
     <div style="border:1px solid #e7ebf1;border-radius:12px;overflow:hidden">
-      <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr 1.3fr;background:#f5f7fa;border-bottom:1px solid #e7ebf1;font-size:11px;font-weight:600;color:#8a94a6">
-        <div style="padding:9px 14px;text-align:right">시점(개월)</div><div style="padding:9px 14px;text-align:right">측정값</div><div style="padding:9px 14px;text-align:right">추세예측</div><div style="padding:9px 14px;text-align:right">편차(σ)</div><div style="padding:9px 14px">판정</div></div>
+      <div style="display:grid;grid-template-columns:.9fr 1fr 1fr 1fr 1fr 1.3fr;background:#f5f7fa;border-bottom:1px solid #e7ebf1;font-size:11px;font-weight:600;color:#8a94a6">
+        <div style="padding:9px 14px">배치</div><div style="padding:9px 14px;text-align:right">시점(개월)</div><div style="padding:9px 14px;text-align:right">측정값</div><div style="padding:9px 14px;text-align:right">추세예측</div><div style="padding:9px 14px;text-align:right">편차(σ)</div><div style="padding:9px 14px">판정</div></div>
       ${tpRows}</div>
     <div style="${sumStyle}">${esc(sum)}</div></div>`;
 
@@ -1752,8 +1811,16 @@ function renderGroupCharts() {
 function render() {
   const page = S.nav === 'oot' ? ootPage() : S.nav === 'stability' ? stabPage()
              : S.nav === 'group' ? groupPage() : S.nav === 'history' ? historyPage() : alarmPage();
+  // 입력 중인 칸(id 가 있는 input)은 다시 그린 뒤에도 초점·커서를 지킨다 — 결과가 늦게 와서 다시 그려도
+  // 검색어를 치던 손이 끊기지 않게
+  const ae = document.activeElement;
+  const keep = ae && ae.id && ae.tagName === 'INPUT' ? { id: ae.id, s: ae.selectionStart, e: ae.selectionEnd } : null;
   $('#app').innerHTML = sidebar() + `<div style="flex:1;min-width:0;display:flex;flex-direction:column">${topbar()}${page}</div>`;
   bindInputs();
+  if (keep) {
+    const el = document.getElementById(keep.id);
+    if (el) { el.focus(); try { el.setSelectionRange(keep.s, keep.e); } catch (_) {} }
+  }
 }
 
 function bindInputs() {
@@ -1772,8 +1839,37 @@ function bindInputs() {
       $('#oot-dropdown').innerHTML = ootDropdown();
     });
     search.addEventListener('focus', () => { S.open = true; $('#oot-dropdown').innerHTML = ootDropdown(); });
-    search.addEventListener('blur', () => setTimeout(() => { S.open = false; const d = $('#oot-dropdown'); if (d) d.innerHTML = ''; }, 160));
+    search.addEventListener('blur', () => setTimeout(() => {
+      const cur = $('#oot-search'); if (cur && document.activeElement === cur) return;   // 다시 그려진 것
+      S.open = false; const d = $('#oot-dropdown'); if (d) d.innerHTML = '';
+    }, 160));
   }
+  const stabSearch = $('#stab-search');
+  if (stabSearch) {
+    const dd = () => { const d = $('#stab-dropdown'); if (d) d.innerHTML = stabDropdown(); };
+    stabSearch.addEventListener('input', e => { S.stabQuery = e.target.value; S.stabOpen = true; dd(); });
+    stabSearch.addEventListener('focus', e => { const fresh = !S.stabOpen; S.stabOpen = true; if (fresh && S.stabQuery == null) e.target.select(); dd(); });
+    stabSearch.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {   // 맞는 첫 품목으로
+        const { opts } = productMatches(S.stabProducts, S.stabQuery == null ? '' : S.stabQuery, 1);
+        if (opts.length) { e.preventDefault(); pickStabProduct(opts[0].code, opts[0].name); }
+      } else if (e.key === 'Escape') { e.target.blur(); }
+    });
+    // 고르지 않고 나가면 입력을 버리고 선택된 품목 표시로 되돌린다(선택은 그대로)
+    stabSearch.addEventListener('blur', () => setTimeout(() => {
+      const cur = $('#stab-search');
+      if (cur && document.activeElement === cur) return;   // 다시 그려져 초점이 새 칸으로 옮겨 간 것
+      S.stabOpen = false; S.stabQuery = null;
+      const d = $('#stab-dropdown'); if (d) d.innerHTML = '';
+      const i = $('#stab-search'); if (i && document.activeElement !== i) i.value = stabLabel();
+    }, 160));
+  }
+  if (search) search.addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      const { opts } = productMatches(S.ootProducts, S.query, 1);
+      if (opts.length && !(S.code && S.query === `${S.code}  ${S.productName}`)) { e.preventDefault(); search.blur(); pickProduct(opts[0].code, opts[0].name); }
+    } else if (e.key === 'Escape') { search.blur(); }
+  });
   const lotSearch = $('#lot-search');
   if (lotSearch) lotSearch.addEventListener('input', e => {
     S.lotQuery = e.target.value; const c = $('#lot-chips'); if (c) c.innerHTML = lotChips();
@@ -1807,7 +1903,9 @@ function bindInputs() {
 
 document.addEventListener('mousedown', e => {
   const t = e.target.closest('[data-act="pickProduct"]');
-  if (t) { e.preventDefault(); pickProduct(t.dataset.code, t.dataset.name); }
+  if (t) { e.preventDefault(); pickProduct(t.dataset.code, t.dataset.name); return; }
+  const s = e.target.closest('[data-act="pickStabProduct"]');
+  if (s) { e.preventDefault(); pickStabProduct(s.dataset.code, s.dataset.name); }
 });
 
 document.addEventListener('click', async e => {
@@ -1830,13 +1928,13 @@ document.addEventListener('click', async e => {
   else if (act === 'refresh') { refreshData(); }
   else if (act === 'pickYear') { S.yearFilter = el.dataset.year; loadLots(); }
   else if (act === 'pickLot') { S.lot = el.dataset.lot; render(); }
-  else if (act === 'jumpStab') {
-    S.stabFromOot = true; S.stabCode = S.code; S.stabBatch = S.lot;   // 선택 LOT만 분석
-    if (S.ootTestType && S.ootTestType.includes('안정성')) S.stabTestType = S.ootTestType;
-    S.stabTestItem = null; S.stabData = null; S.stabTables = null; S.stabTablesKey = '';
-    S.nav = 'stability'; render(); loadStabProducts();
+  else if (act === 'stabResidItem') {
+    const hit = [...ootCompLabels().entries()].find(([, v]) => v.name === el.dataset.item && (v.group || '') === el.dataset.group)
+      || [...ootCompLabels().entries()].find(([, v]) => v.name === el.dataset.item);
+    if (hit) { S.ootComp = hit[0]; render(); }
   }
-  else if (act === 'clearStabBatch') { S.stabBatch = null; S.stabTestItem = null; S.stabData = null; S.stabTables = null; S.stabTablesKey = ''; loadStability(); }
+  else if (act === 'jumpStab') { jumpToStability(S.code, S.productName, S.lot, S.ootTestType, S.ootComp ? ootCompItem(S.ootComp).name : null); }
+  else if (act === 'clearStabBatch') { S.stabBatch = null; S.stabNote = ''; S.stabTestItem = null; S.stabTestGroup = null; S.stabData = null; S.stabTables = null; S.stabTablesKey = ''; loadStability(); }
   else if (act === 'method') { S.method = el.dataset.method; loadStability(); }
   else if (act === 'policy') { S.alarm.policy = el.dataset.policy; S.alarmDirty = true; render(); }
   else if (act === 'interval') { S.alarm.interval = el.dataset.interval; S.alarmDirty = true; render(); }
@@ -1868,9 +1966,14 @@ document.addEventListener('change', e => {
   else if (el.dataset.act === 'schedTime') { S.alarm.schedule = { ...(S.alarm.schedule || {}), daily_time: el.value || '07:30' }; S.alarmDirty = true; render(); }
   else if (el.dataset.act === 'schedInterval') { const v = parseInt(el.value, 10); S.alarm.schedule = { ...(S.alarm.schedule || {}), interval_min: (v >= 1 && v <= 1440) ? v : 10 }; S.alarmDirty = true; render(); }
   else if (el.dataset.act === 'ootTestType') { S.ootTestType = el.value; S.code = null; S.productName = ''; S.lot = null; S.lotSummary = null; S.query = ''; S.ootComp = null; loadOotProducts(); }
-  else if (el.dataset.act === 'stabTestType') { S.stabTestType = el.value; S.stabCode = null; S.stabData = null; S.stabBatch = null; S.stabFromOot = false; loadStabProducts(); }
-  else if (el.dataset.act === 'stabProduct') { S.stabCode = el.value; S.stabTestItem = null; S.stabFromOot = false; S.stabBatch = null; loadStability(); }
-  else if (el.dataset.act === 'testItem') { S.stabTestItem = el.value; loadStability(); }
+  else if (el.dataset.act === 'stabTestType') {
+    // 시험종류를 바꿔도 같은 품목이 그 종류에 있으면 유지한다(없으면 첫 품목)
+    S.stabTestType = el.value; S.stabData = null; S.stabBatch = null; S.stabFromOot = false; S.stabNote = '';
+    S.stabTestItem = null; S.stabTestGroup = null; S.stabQuery = null; S.stabTables = null; S.stabTablesKey = '';
+    loadStabProducts({ keepCode: true });
+  }
+  else if (el.dataset.act === 'testItem') { S.stabTestItem = el.value; S.stabTestGroup = null; loadStability(); }
+  else if (el.dataset.act === 'testGroup') { S.stabTestGroup = el.value; loadStability(); }
   else if (el.dataset.act === 'groupTestType') { S.groupTestType = el.value; S.groupMembers = []; S.groupItems = []; S.groupYear = String(new Date().getFullYear()); S.groupYears = []; S.groupResults = []; loadGroupCatalog(true); }
 });
 
@@ -1912,23 +2015,92 @@ async function pickProduct(code, name) {
   const ls = (S.lotSummary && S.lotSummary.lots) || [];
   if (ls.length) { S.lot = ls[0].lot; render(); }
 }
-async function loadStabProducts() {
-  try { const d = await getJSON(`/api/stability/products?test_type=${encodeURIComponent(S.stabTestType)}`); S.stabProducts = d.products; S.stabTestTypes = d.testTypes; if (!S.stabCode && d.products.length) S.stabCode = d.products[0].code; }
-  catch (e) { S.stabProducts = []; }
+async function loadStabProducts(opt = {}) {
+  const req = ++S.stabProdReq;                 // 늦게 온 옛 응답이 새 선택을 덮지 않게
+  S.stabProdLoading = true; render();
+  let ok = true;
+  try {
+    const d = await getJSON(`/api/stability/products?test_type=${encodeURIComponent(S.stabTestType)}`);
+    if (req !== S.stabProdReq) return;
+    // 고른 시험종류가 자료에 없는 이름이면(기본값 등) 있는 첫 안정성 종류로 바꿔 다시 받는다
+    if (Array.isArray(d.testTypes) && d.testTypes.length && !d.testTypes.includes(S.stabTestType) && !opt.retried) {
+      S.stabTestType = d.testTypes[0]; S.stabTestTypes = d.testTypes;
+      return loadStabProducts({ ...opt, retried: true });
+    }
+    S.stabProducts = d.products || []; S.stabTestTypes = d.testTypes;
+  } catch (e) { if (req !== S.stabProdReq) return; S.stabProducts = []; ok = false; }
+  S.stabProdLoading = false;
+  const has = S.stabCode && S.stabProducts.some(p => p.code === S.stabCode);
+  if (!has) {
+    if (opt.keepCode && S.stabCode && ok && S.stabProducts.length)
+      S.stabNote = `품목 ${S.stabCode} 은(는) ${S.stabTestType} 자료가 없어 첫 품목을 보여 드립니다.`;
+    if (opt.fromOot && S.stabCode) { /* OOT 연동: 목록에 없어도 그 품목으로 조회(결과 칸이 까닭을 알림) */ }
+    else S.stabCode = S.stabProducts.length ? S.stabProducts[0].code : null;
+  }
   loadStability();
+}
+function pickStabProduct(code, name) {
+  S.stabCode = code; S.stabName = name || ''; S.stabQuery = null; S.stabOpen = false;
+  S.stabTestItem = null; S.stabTestGroup = null; S.stabFromOot = false; S.stabBatch = null; S.stabNote = '';
+  S.stabTables = null; S.stabTablesKey = '';
+  const i = $('#stab-search'); if (i) i.blur();
+  loadStability();
+}
+/* OOT 조회 → 안정성: 이 품목(·LOT)이 실제로 있는 안정성 시험종류를 찾아 그쪽으로 간다.
+   - OOT 시험종류가 안정성이면 그대로, 아니면 LOT 이 있는 종류 → 지금 고른 종류 → 첫 종류 순.
+   - 그 LOT 의 안정성 자료가 없으면 전체 배치를 보이고 까닭을 알린다. */
+async function jumpToStability(code, name, lot, ootType, testItem) {
+  if (!code) return;
+  S.stabFromOot = true; S.stabCode = code; S.stabName = name || ''; S.stabQuery = null;
+  S.stabBatch = null; S.stabNote = ''; S.stabTestItem = testItem || null;
+  S.stabTestGroup = (testItem && S.ootComp && ootCompItem(S.ootComp).name === testItem) ? (ootCompItem(S.ootComp).group || '') : null;
+  S.stabData = null; S.stabTables = null; S.stabTablesKey = '';
+  S.nav = 'stability'; S.stabLoading = true; render();
+  let loc = null;
+  try { loc = await getJSON(`/api/stability/locate?code=${encodeURIComponent(code)}${lot ? `&batch=${encodeURIComponent(lot)}` : ''}`); }
+  catch (e) { loc = null; }
+  const types = (loc && loc.types) || [];
+  const names = types.map(t => t.testType);
+  const withLot = types.filter(t => t.hasBatch).map(t => t.testType);
+  let tt = null;
+  if (isStabType(ootType) && names.includes(ootType)) tt = ootType;
+  else if (withLot.length) tt = withLot.includes(S.stabTestType) ? S.stabTestType : withLot[0];
+  else if (names.length) tt = names.includes(S.stabTestType) ? S.stabTestType : names[0];
+  if (!loc) {
+    S.stabNote = '안정성 시험종류를 찾지 못해 지금 고른 시험종류로 조회합니다.';
+    if (isStabType(ootType)) S.stabTestType = ootType;
+    S.stabBatch = lot || null;
+  } else if (!tt) {
+    S.stabNote = loc.errors ? '안정성 자료를 조회하지 못했습니다(일시 오류). 잠시 뒤 다시 눌러 주세요.'
+                            : `품목 ${code} 은(는) 안정성 시험 자료가 없습니다.`;
+  } else {
+    S.stabTestType = tt;
+    const hasLot = lot && types.some(t => t.testType === tt && t.hasBatch);
+    if (hasLot) S.stabBatch = lot;
+    else if (lot) S.stabNote = types.some(t => t.testType === tt && t.hasBatch == null)
+      ? `LOT ${lot} 의 안정성 자료를 확인하지 못해 이 품목의 전체 배치를 보여 드립니다.`
+      : `LOT ${lot} 은(는) ${tt} 자료가 없어 이 품목의 전체 배치를 보여 드립니다.`;
+  }
+  S.stabLoading = false;
+  await loadStabProducts({ fromOot: true });
 }
 async function ensureStability(force) {
   if (!S.stabProducts.length) { await loadStabProducts(); return; }
   if (force || !S.stabData) loadStability();
 }
 async function loadStability() {
-  if (!S.stabCode) { render(); return; }
+  if (!S.stabCode) { S.stabData = null; render(); return; }
+  const req = ++S.stabReq;                 // 품목을 빨리 바꿔 고를 때 늦게 온 옛 결과가 덮지 않게
   S.stabLoading = true; render();
   const p = new URLSearchParams({ code: S.stabCode, test_type: S.stabTestType, spec_low: S.specLow || '90', spec_high: S.specHigh || '150', method: S.method });
   if (S.stabTestItem) p.set('test_item', S.stabTestItem);
+  if (S.stabTestItem && S.stabTestGroup != null) p.set('test_group', S.stabTestGroup);
   if (S.stabBatch) p.set('batch', S.stabBatch);
-  try { S.stabData = await getJSON(`/api/stability?${p}`); if (S.stabData.ok) { S.stabName = ''; S.stabTestItem = S.stabData.testItem; } }
-  catch (e) { S.stabData = { ok: false, reason: '분석 실패: ' + e.message }; }
+  let data;
+  try { data = await getJSON(`/api/stability?${p}`); }
+  catch (e) { data = { ok: false, reason: '분석 실패: ' + e.message }; }
+  if (req !== S.stabReq) return;
+  S.stabData = data; if (data.ok) { S.stabTestItem = data.testItem; S.stabTestGroup = data.testGroup == null ? null : data.testGroup; }
   S.stabLoading = false; render();
   loadStabTables();
 }

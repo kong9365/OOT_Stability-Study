@@ -451,10 +451,49 @@ def test_alarm_rows_carry_request_no_for_stability_only(monkeypatch):
                  "TESTITEM_NM": "i", "RULE_VALUE": 100.0 + (i % 3) * 0.1, "RESULT_TEXT": "", "RESULT_YN": "Y",
                  "EXCLUDED_REASON": "", "REQUEST_NO": f"Q{i}", "RESULT_UPDATE_TIME": "2026-01-01"} for i in range(20)]
         return base + [{**base[0], "LOT_NO": "BAD", "RULE_VALUE": 200.0, "REQUEST_NO": req}]
+    # 안정성은 회귀 잔차 계산이 실패하면 옛 σ 판정으로 내려간다(그때도 의뢰번호를 싣는다).
+    monkeypatch.setattr(kdp_core, "stab_resid_points",
+                        lambda c, t: (_ for _ in ()).throw(RuntimeError("x")))
+    today = kdp_core.kst.now().strftime("%Y-%m-%d")
     for tt, want in ((F.TT_LT, "R-6M"), (F.TT_FIN, "")):
-        monkeypatch.setattr(kdp_core.dbx, "query_iter", lambda sql, params=None, _r=rows(tt, "R-6M"): iter(_r))
+        rr = [{**r, "RESULT_UPDATE_TIME": today} for r in rows(tt, "R-6M")]
+        monkeypatch.setattr(kdp_core.dbx, "query_iter", lambda sql, params=None, _r=rr: iter(_r))
         out = kdp_core.fetch_oot_rows_for_types([tt])
         assert [o["의뢰번호"] for o in out if o["제조번호"] == "BAD"] == [want]
+
+
+def _stab_alarm_rows(tt, updated):
+    return [{"ITEM_CD": F.P1, "ITEM_NM": F.P1_NAME, "LOT_NO": "B1", "BIZPROCESS_NM": tt, "GROUP_NM": "g",
+             "TESTITEM_NM": "i", "RULE_VALUE": 100.0 - m * 0.1, "RESULT_TEXT": "", "RESULT_YN": "Y",
+             "EXCLUDED_REASON": "", "REQUEST_NO": f"R{m}", "RESULT_UPDATE_TIME": updated} for m in (3, 6, 9)]
+
+
+def test_stability_alarm_uses_regression_residual(monkeypatch):
+    """안정성 알림 = 배치 회귀선 잔차(화면과 같은 stab_resid_points). μ 칸에는 '회귀 예측'을 밝혀 적는다."""
+    import kdp_core
+    today = kdp_core.kst.now().strftime("%Y-%m-%d")
+    monkeypatch.setattr(kdp_core.dbx, "query_iter", lambda sql, params=None: iter(_stab_alarm_rows(F.TT_LT, today)))
+    pts = [{"batch": "B1", "group": "g", "item": "i", "time": 6.0, "value": 99.4, "pred": 99.9, "z": -3.2,
+            "sigma": 0.15, "status": "관리이탈", "req": "R6", "basis": "회귀 잔차"},
+           {"batch": "B1", "group": "g", "item": "i", "time": 0.0, "value": 100.0, "pred": 99.9, "z": 2.5,
+            "sigma": 0.15, "status": "주의", "req": "", "basis": "회귀 잔차"},           # 0개월 출하시험 점 — 완제품 몫이라 뺀다
+           {"batch": "B1", "group": "g", "item": "i", "time": 9.0, "value": 99.1, "pred": 99.1, "z": 0.1,
+            "sigma": 0.15, "status": "정상", "req": "R9", "basis": "회귀 잔차"}]
+    monkeypatch.setattr(kdp_core, "stab_resid_points", lambda c, t: pts)
+    out = kdp_core.fetch_oot_rows_for_types([F.TT_LT])
+    assert len(out) == 1
+    o = out[0]
+    assert (o["의뢰번호"], o["수정일"], o["OOT_구간분류_히트맵"]) == ("R6", today, "관리이탈 (±3σ 초과)")
+    assert o["확인_평균"].endswith("(회귀 예측)")
+
+
+def test_stability_alarm_skips_products_without_recent_update(monkeypatch):
+    import kdp_core
+    monkeypatch.setattr(kdp_core.dbx, "query_iter",
+                        lambda sql, params=None: iter(_stab_alarm_rows(F.TT_LT, "2020-01-01")))
+    called = []
+    monkeypatch.setattr(kdp_core, "stab_resid_points", lambda c, t: called.append(1) or [])
+    assert kdp_core.fetch_oot_rows_for_types([F.TT_LT]) == [] and not called
 
 
 def test_past_result_not_mailed(run):
@@ -685,3 +724,27 @@ def test_subject_marks_snapshot(run, monkeypatch):
 def test_databricks_subject_unchanged(run):
     run([_cand("N", _days_ago(0))])
     assert "PC 업로드" not in run.sent[0][1]["subject"]
+
+
+def test_stability_alarm_end_to_end_matches_update_date(monkeypatch):
+    """가짜로 바꾸지 않은 stab_resid_points 와 알림 조회 줄이 (대분류·항목·LOT·의뢰번호)로 맞물려 수정일이 붙는다.
+    알림 조회 줄 쪽 값에 앞뒤 공백이 있어도 맞는다."""
+    import kdp_core
+    import pandas as pd
+    today = kdp_core.kst.now().strftime("%Y-%m-%d")
+    rows = []
+    for b in ("B1", "B2", "B3"):
+        for m in (0, 3, 6, 9, 12):
+            y = 100 - 0.2 * m + {0: 0.02, 3: -0.03, 6: 0.01, 9: 0.03, 12: -0.02}[m]
+            if b == "B2" and m == 9:
+                y -= 1.5                                        # 이 점만 추세에서 크게 벗어남
+            rows.append([b, "i", "g", float(m), y, f"R{b}{m}"])
+    df = pd.DataFrame(rows, columns=["제조번호", "시험항목", "대분류", "시점(개월)", "결과값", "의뢰번호"])
+    monkeypatch.setattr(kdp_core, "stability_df", lambda c, t: df)
+    alarm_rows = [{"ITEM_CD": F.P1, "ITEM_NM": F.P1_NAME, "LOT_NO": f" {r[0]} ", "BIZPROCESS_NM": F.TT_LT,
+                   "GROUP_NM": "g ", "TESTITEM_NM": "i", "RULE_VALUE": r[4], "RESULT_TEXT": "", "RESULT_YN": "Y",
+                   "EXCLUDED_REASON": "", "REQUEST_NO": r[5], "RESULT_UPDATE_TIME": today} for r in rows]
+    monkeypatch.setattr(kdp_core.dbx, "query_iter", lambda sql, params=None: iter(alarm_rows))
+    out = kdp_core.fetch_oot_rows_for_types([F.TT_LT])
+    hit = [o for o in out if o["제조번호"] == "B2" and o["의뢰번호"] == "RB29"]
+    assert hit and hit[0]["수정일"] == today and hit[0]["OOT_구간분류_히트맵"].startswith("관리이탈")

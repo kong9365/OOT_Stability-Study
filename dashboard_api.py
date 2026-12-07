@@ -210,14 +210,24 @@ def api_stab_products(test_type: str = Query("시판후 안정성시험(Ongoing 
         _fail(e, "품목 목록 로드 실패")
 
 
+@app.get("/api/stability/locate")
+def api_stab_locate(code: str, batch: Optional[str] = None):
+    """OOT 조회 → 안정성 연동: 이 품목(·LOT)이 있는 안정성 시험종류 목록."""
+    try:
+        return core.stability_locate(code, batch)
+    except Exception as e:
+        _fail(e, "안정성 시험종류 찾기 실패")
+
+
 @app.get("/api/stability")
 def api_stability(code: str,
                   test_type: str = Query("시판후 안정성시험(Ongoing Stability)"),
                   spec_low: float = 90.0, spec_high: float = 150.0,
                   method: str = "pooled", test_item: Optional[str] = None,
-                  batch: Optional[str] = None):
+                  batch: Optional[str] = None, test_group: Optional[str] = None):
     try:
-        return core.stability_analysis(code, test_type, spec_low, spec_high, method, test_item, batch)
+        return core.stability_analysis(code, test_type, spec_low, spec_high, method, test_item, batch,
+                                       test_group=test_group)
     except Exception as e:
         _fail(e, "안정성 분석 실패")
 
