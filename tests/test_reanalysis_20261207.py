@@ -287,3 +287,61 @@ def test_batch_view_uses_same_sigma_as_all_batches(fake_dbx, monkeypatch):
     one = kdp_core.stability_analysis(F.P1, F.TT_LT, test_item=a["testItem"], batch="23002")
     want = [(t["time"], t["dev"]) for t in a["tpRows"] if t["batch"] == "23002"]
     assert want and [(t["time"], t["dev"]) for t in one["tpRows"]] == want
+
+
+# ── 실자료 대조(2026-12-07) 뒤 보강: 분해능 하한 · 비교 배치 수 ─────────────────────
+def test_report_step_is_reporting_resolution():
+    import kdp_core
+    assert kdp_core._report_step([99.37, 100.02]) == 0.01
+    assert kdp_core._report_step([100.6, 99.9, 98.0]) == 0.1
+    assert kdp_core._report_step([100.0, 98.0]) == 1.0
+    assert kdp_core._report_step([100 - 0.2 * 3 - 0.03]) == 0.01      # 부동소수 찌꺼기는 자릿수로 보지 않는다
+    assert kdp_core._report_step([99.4, 99.5, 99.3, 99.2, 99.366667]) == 0.1   # 계산값 하나가 단위를 없애지 않는다
+    assert kdp_core._report_step([100, 99, 98, 97, 96, 94, 100.1, 99.1, 97.9, 97.0, 96.1, 94.0]) == 0.1  # 끝자리 0
+    assert kdp_core._report_step([1234567.8]) == 0.1                   # 큰 값의 소수도 자릿수로 본다
+    assert kdp_core._report_step([float("inf"), 99.5]) == 0.1          # inf 는 거른다(예전엔 OverflowError)
+    assert kdp_core._report_step([]) == 0.0
+
+
+def _row(b, t, v):
+    return [b, "i", "g", float(t), v, f"R{b}{t}", "숫자", float("nan")]
+
+
+def test_one_digit_step_is_not_flagged_when_residual_sigma_is_below_resolution():
+    """소수 첫째 자리로 보고하는 값이 추세선에 붙어(잔차 σ≈0) 한 자리(0.1) 차이가 3σ 를 넘던 것 — σ 하한을
+    반 단위로 두어 '관리이탈'로 잡지 않는다. 실제 이탈(1.0)은 그대로 잡는다."""
+    import kdp_core
+    def rows(b, bump_t=None, bump=0.0):
+        return [_row(b, t, round(y + (bump if t == bump_t else 0.0), 1))
+                for t, y in zip((0, 3, 6, 9, 12, 18), (100.0, 99.7, 99.4, 99.1, 98.8, 98.2))]
+    p = [p for p in kdp_core._stab_judge_frame(_frame(rows("A") + rows("B") + rows("C", 9, 0.1)))
+         if p["batch"] == "C" and p["time"] == 9.0][0]
+    assert p["status"] != "관리이탈" and p["sigma"] >= 0.05
+    p = [p for p in kdp_core._stab_judge_frame(_frame(rows("A") + rows("B") + rows("C", 9, -1.0)))
+         if p["batch"] == "C" and p["time"] == 9.0][0]
+    assert p["status"] == "관리이탈"
+
+
+def test_integer_reported_item_three_units_off_is_caught():
+    """정수로 보고하는 항목 — 하한이 반 단위라 3단위 이탈은 관리이탈(한 단위 전체를 하한으로 두면 놓쳤다)."""
+    import kdp_core
+    ib = lambda b, bump=0: [_row(b, t, float(round(100 - 0.5 * t + (bump if t == 9 else 0)))) for t in (0, 3, 6, 9, 12, 18)]
+    p = [p for p in kdp_core._stab_judge_frame(_frame(ib("A") + ib("B") + ib("C", -3)))
+         if p["batch"] == "C" and p["time"] == 9.0][0]
+    assert p["status"] == "관리이탈"
+
+
+def test_single_other_batch_widens_sigma_by_batch_level_but_still_catches_drops():
+    """자기 회귀가 되는 다른 배치가 하나뿐 — 공통선 σ 에 배치 간 차이가 없으므로 그 배치 다른 점들의 공통선
+    잔차를 σ 에 더한다. 정상인 배치 수준 차이(0개월 100.6, 3개월 100.0)는 이탈이 아니고, 큰 이탈은 잡는다."""
+    import kdp_core
+    pts = [p for p in kdp_core._stab_judge_frame(_frame(_good("A") + [_row("C", 0, 100.6), _row("C", 3, 100.0)]))
+           if p["batch"] == "C"]
+    assert all(p["status"] != "관리이탈" for p in pts)
+    cases = [(_good("A") + [_row("C", 0, 100.0), _row("C", 3, 99.41), _row("C", 6, 95.0)], 6.0),   # 끝 점 급락
+             (_good("A") + [_row("C", 0, 100.6), _row("C", 3, 80.0)], 3.0)]                         # 시점 2개 큰 이탈
+    steep = [[*_row("A", t, 100 - 1.0 * t + (0.03, -0.02)[k % 2])] for k, t in enumerate((0, 3, 6, 9, 12, 18, 24))]
+    cases.append((steep + [_row("C", 0, 100.0), _row("C", 3, 93.0)], 3.0))                         # 가파른 감소
+    for rows, t in cases:
+        p = [p for p in kdp_core._stab_judge_frame(_frame(rows)) if p["batch"] == "C" and p["time"] == t][0]
+        assert p["basis"] == "다른 배치 추세" and p["status"] == "관리이탈", (t, p)

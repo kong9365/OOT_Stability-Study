@@ -1778,6 +1778,10 @@ def _significant_change(batches: list, sl, sh, assay: bool) -> list:
 STAB_SIGMA_EPS = 1e-6      # σ 가 이보다 작으면(점이 추세선에 완전히 붙음) 잔차 판정을 하지 않는다
 STAB_MIN_TIMES = 4         # 그 배치 자신의 회귀선으로 판정하려면 서로 다른 시점이 이만큼 있어야 한다
                            # (3개면 한 점을 뺀 두 점의 직선이 나머지를 그대로 지나 세 점의 |z| 가 같아진다)
+STAB_FEW_OTHER_BATCHES = 1  # 자기 회귀가 되는 다른 배치가 이만큼 이하이면 공통선 σ 에 배치 간 차이가 들지 않는다 —
+                            # 그때는 그 배치 자신의 다른 점들이 공통선에서 떨어진 정도(배치 수준 차이)를 σ 에 더한다
+                            # (2026-12-07 실자료 대조: 1배치 비교에서 관리이탈 10%, 기대 0.3%. 빼 버리면 μ±σ 로
+                            #  돌아가 80.0 같은 큰 이탈도 '주의'에 그쳐 — 독립 검토)
 
 
 def _resid_status(z) -> str:
@@ -1800,6 +1804,29 @@ def _fit_ss(x, y):
     return b1, b0, float(np.sum((y - (b0 + b1 * x)) ** 2)), xb, sxx
 
 
+def _report_step(vals) -> float:
+    """값들의 보고 자릿수 한 단위 — 값마다 소수 자릿수(0~6)를 세어, 그 자릿수 이상인 값이 4분의 1 이상인
+    가장 큰 자릿수를 쓴다. 최댓값을 쓰면 계산값 하나(99.366667)가 단위를 1e-6 으로 없애고, 최빈값을 쓰면
+    소수 첫째 자리 보고의 끝자리 0(97.0 → 97)이 많을 때 한 자리 크게 잡는다(2026-12-07 독립 검토).
+    모든 값의 끝자리가 0 이면(0.10·0.20) 여전히 한 자리 크게 잡힌다. 값이 없으면 0."""
+    import math
+    from collections import Counter
+    cnt = Counter()
+    for v in vals:
+        v = float(v)
+        if not math.isfinite(v):
+            continue
+        d = 0
+        while d < 6 and abs(v * 10 ** d - round(v * 10 ** d)) > 1e-9 * max(1.0, abs(v) * 10 ** d):
+            d += 1
+        cnt[d] += 1
+    n = sum(cnt.values())
+    if not n:
+        return 0.0
+    d = max(k for k in range(7) if sum(c for dd, c in cnt.items() if dd >= k) * 4 >= n)
+    return 10.0 ** -d
+
+
 def _stab_judge_frame(g: pd.DataFrame, method: str = "pooled") -> list[dict]:
     """한 (대분류·시험항목) 묶음의 안정성 점을 하나씩 판정한다 — 안정성 OOT 의 단일 기준.
 
@@ -1817,6 +1844,12 @@ def _stab_judge_frame(g: pd.DataFrame, method: str = "pooled") -> list[dict]:
         return []
     base = _base_stats(g["결과값"].astype(float).tolist())
     mu_all, sd_all = (base[0], base[3]) if base and base[3] else (None, None)
+    # 분해능 하한 = 보고 자릿수 한 단위(예: 소수 첫째 자리면 0.1). 잔차 σ 가 이보다 작아지면 한 자리 차이가
+    # 3σ 로 부풀어 이탈이 된다(2026-12-07 실자료 대조 — 회귀 잔차 관리이탈 3%, 기대 0.3%). 값 간격의 최솟값
+    # (_base_stats 의 R)은 추세가 있는 묶음에서 시점 간 차이를 분해능으로 잘못 잡으므로 쓰지 않는다.
+    # 반 단위로 둔다 — 한 자리 차이는 많아야 '주의'(z≈2), 두 자리부터 관리이탈. 한 단위 전체를 하한으로 두면
+    # 정수로 보고하는 항목에서 2단위 이탈도 놓친다(2026-12-07 독립 검토).
+    res_floor = _report_step(g["결과값"].astype(float).tolist()) / 2
     loqs = [v for v in (g["LOQ"] if "LOQ" in g.columns else []) if v is not None and v == v]
     loq = max(loqs) if loqs else None
     batches = []
@@ -1841,8 +1874,8 @@ def _stab_judge_frame(g: pd.DataFrame, method: str = "pooled") -> list[dict]:
         if f is None or len(X) < 3:
             return None
         b1, b0, ss, xb, sxx = f
-        sres = float(np.sqrt(ss / (len(X) - 2)))
-        return b0, b1, sres, xb, sxx, len(X)
+        sres = max(float(np.sqrt(ss / (len(X) - 2))), res_floor)
+        return b0, b1, sres, xb, sxx, len(X), len(xs)
 
     out = []
     for batch, gb, x, y, fit in batches:
@@ -1863,17 +1896,25 @@ def _stab_judge_frame(g: pd.DataFrame, method: str = "pooled") -> list[dict]:
                         ss, dof = ss_tot - fit[2] + ss_i, df_tot - 1
                     else:
                         ss, dof = ss_i, len(x) - 3
-                    s_i = float(np.sqrt(ss / dof)) if dof >= 1 else float("nan")
+                    s_i = max(float(np.sqrt(ss / dof)), res_floor) if dof >= 1 else float("nan")
                     if s_i == s_i and s_i > STAB_SIGMA_EPS:
                         sig = s_i * float(np.sqrt(1 + 1 / (len(x) - 1) + (float(x[i]) - xb) ** 2 / sxx))
                         z = (float(y[i]) - pred) / sig
             else:
                 ol = _others_line(batch)
+                few = ol is not None and ol[6] <= STAB_FEW_OTHER_BATCHES
+                if few and len(x) < 2:
+                    ol = None          # 다른 배치 하나 · 이 배치 점 하나 — 배치 수준 차이를 가늠할 수 없다
                 if ol is not None and ol[2] > STAB_SIGMA_EPS:
                     basis = "다른 배치 추세"
-                    b0, b1, so, xb, sxx, n_o = ol
+                    b0, b1, so, xb, sxx, n_o, _nb = ol
                     pred = b0 + b1 * float(x[i])
                     sig = so * float(np.sqrt(1 + 1 / n_o + (float(x[i]) - xb) ** 2 / sxx))
+                    if few:            # 이 배치 다른 점들의 공통선 잔차(그 점 빼고) — 배치 수준 차이 몫
+                        m = np.ones(len(x), dtype=bool)
+                        m[i] = False
+                        tau2 = float(np.mean((y[m] - (b0 + b1 * x[m])) ** 2))
+                        sig = float(np.sqrt(sig ** 2 + tau2))
                     z = (float(y[i]) - pred) / sig
                 else:
                     basis = "시점 부족 σ"

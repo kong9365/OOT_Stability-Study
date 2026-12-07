@@ -930,6 +930,9 @@ function shelfCell(r) {
 }
 
 function stabHeadline(worst, A, noShelf) {
+  const startBad = noShelf.filter(b => b.limit === '시작부터 규격 위반').length;
+  // 0개월부터 신뢰구간이 규격 밖인 배치가 있으면 남은 배치 값은 worst-case 가 아니다 — 확정값처럼 보이지 않게
+  if (worst && startBad) return `${A.worstCensored ? '≥' : ''}${worst.shelf.toFixed(1)}개월(산출한 배치만) — ${startBad}개 배치는 0개월부터 신뢰구간이 규격 밖`;
   if (worst && A.worstCensored) return `${worst.shelf.toFixed(1)}개월 이상 — 외삽 한도(ICH Q1E: 마지막 시점의 2배 · +12개월 이내)까지 신뢰구간이 규격 안`;
   if (worst) return worst.shelf.toFixed(1) + '개월까지 안정성 유효';
   if (noShelf.some(b => b.limit === '시작부터 규격 위반')) return '유효기간 산출 불가 — 0개월부터 신뢰구간이 규격 밖';
