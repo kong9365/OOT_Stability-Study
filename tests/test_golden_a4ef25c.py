@@ -14,6 +14,9 @@
   ⑤ 독립 검토 반영: 시점간 OOT 를 '그 점을 뺀 회귀 예측 잔차'로(끝 시점이 회귀선을 끌어 이탈을 숨기지 않게),
      LOT 을 골라도 통합 σ 는 전 배치로. lots_P1_LT 의 23003 이 ⚠ 로 바뀜 — 0개월(출하) 100.6 이 그 배치
      추세 예측 99.93 보다 +3.3σ(예전 맞춘 회귀선 잔차로는 회귀선이 그 점 쪽으로 끌려 정상).
+  ⑥ 2026-12-09 표시 자릿수 고침: tpRows 의 meas·pred 를 소수 둘째 자리로 자르지 않고(pred 0.005 미만 차이),
+     점마다 예측 σ(sig)·관리 범위(lo·hi — 높은 쪽 LOQ 반영, 검열값 없음) 칸을 더함(차트용). meas·pred·sig 는
+     유효숫자 6자리. 판정·유효기간은 그대로.
 - OOT 화면(oot_lot_summary): 규칙 줄이 없는 자료에서, 새로 더한 칸만 빼면 한 글자도 같아야 한다.
 """
 from __future__ import annotations
@@ -25,7 +28,7 @@ import pytest
 import golden_cases as G
 
 # OOT 화면 응답에 새로 더한 칸(D-3① 대분류 · 규칙으로 뺀 줄 표시) — 이것만 빼고 견준다.
-ADDED_ITEM_KEYS = ("group",)
+ADDED_ITEM_KEYS = ("group", "text")
 ADDED_LOT_KEYS = ("excluded", "stabCrit", "stabWarn", "stabItems")
 ADDED_TOP_KEYS = ("excluded", "ruleNote", "stabBasis")
 

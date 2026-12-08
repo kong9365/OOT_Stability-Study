@@ -345,3 +345,38 @@ def test_single_other_batch_widens_sigma_by_batch_level_but_still_catches_drops(
     for rows, t in cases:
         p = [p for p in kdp_core._stab_judge_frame(_frame(rows)) if p["batch"] == "C" and p["time"] == t][0]
         assert p["basis"] == "다른 배치 추세" and p["status"] == "관리이탈", (t, p)
+
+
+def test_lot_items_carry_lims_text_for_display(fake_dbx, monkeypatch):
+    """LOT 항목에 LIMS 결과 원문(text)을 싣는다 — 화면이 보고 자릿수 그대로 보이게('0.50' 을 '0.500' 으로 채우지 않음)."""
+    import kdp_core
+    fake_dbx(F.rule_rows())
+    monkeypatch.setattr(kdp_core, "_fetch_stability_schedule", lambda c, t: None)
+    s = kdp_core.oot_lot_summary(F.P1, "완제품")
+    its = [it for l in s["lots"] for it in l["items"] + l["normalItems"]]
+    assert its and any("text" in it for it in its)
+    assert all(len(it.get("text", "")) <= 40 for it in its)
+
+
+def test_chart_limits_follow_judgement_rules():
+    """차트 관리 범위(lo·hi)는 판정과 같은 규칙 — 높은 쪽은 max(예측+3σ, LOQ), 불검출·LOQ 미만 점은 범위 없음,
+    범위 밖 ⇔ 관리이탈."""
+    import kdp_core
+    rows = _good("A") + _good("B") + _good("C")
+    rows[7] = rows[7][:6] + ["불검출", 0.5]                       # B 의 한 점을 불검출로
+    rows = [r[:7] + [0.5] for r in rows]                         # LOQ 0.5(값 100 근처보다 한참 아래 — 상한엔 영향 없음)
+    pts = kdp_core._stab_judge_frame(_frame(rows))
+    for p in pts:
+        if p["censored"]:
+            assert p["lo"] is None and p["hi"] is None
+        elif p["sigma"] is not None:
+            assert abs(p["hi"] - max(p["pred"] + 3 * p["sigma"], 0.5)) < 1e-9
+            assert (p["status"] == "관리이탈") == (p["value"] > p["hi"] or p["value"] < p["lo"])
+    hi_loq = [r[:7] + [200.0] for r in _good("A") + _good("B") + _good("C")]   # LOQ 가 예측+3σ 보다 크면 상한 = LOQ
+    p = [p for p in kdp_core._stab_judge_frame(_frame(hi_loq)) if p["sigma"] is not None][0]
+    assert p["hi"] == 200.0
+
+
+def test_sig6_keeps_small_values():
+    import kdp_core
+    assert kdp_core._sig6(0.00012) == 0.00012 and kdp_core._sig6(1.23e-5) == 1.23e-5 and kdp_core._sig6(99.366667) == 99.3667

@@ -955,6 +955,10 @@ def lots_from_judged(pdf: pd.DataFrame) -> list[dict]:
             kind = str(r.get("값해석") or "")
             if kind and kind != "숫자":
                 d["valKind"] = kind                        # 숫자+단위·불검출·정량한계미만·여러값평균
+            raw_t = r.get("결과원문")
+            txt = "" if raw_t is None or (isinstance(raw_t, float) and raw_t != raw_t) else str(raw_t).strip()
+            if txt and txt.lower() != "nan":
+                d["text"] = txt[:40]                       # LIMS 결과 원문 — 화면이 보고 자릿수 그대로 보이게(0.50 → '0.500' 방지)
             return d
 
         def _item_core(r):
@@ -966,7 +970,7 @@ def lots_from_judged(pdf: pd.DataFrame) -> list[dict]:
                            and r["_sd"] and r["_sd"] > sd_raw + 1e-12)
             return {
                 "name": it, "group": str(r.get("대분류", "")), "status": r["_상태"],
-                "val": None if np.isnan(r["_v"]) else round(float(r["_v"]), 4),
+                "val": None if np.isnan(r["_v"]) else _sig6(r["_v"]),   # 유효숫자 6자리(0.00012 가 0.0001 로 잘리지 않게)
                 "mean": None if np.isnan(r["_mu"]) else round(float(r["_mu"]), 4),
                 "sd": None if np.isnan(r["_sd"]) else round(float(r["_sd"]), 4),
                 "sdRaw": (None if (sd_raw is None or np.isnan(sd_raw)) else round(float(sd_raw), 4)),
@@ -1784,6 +1788,11 @@ STAB_FEW_OTHER_BATCHES = 1  # 자기 회귀가 되는 다른 배치가 이만큼
                             #  돌아가 80.0 같은 큰 이탈도 '주의'에 그쳐 — 독립 검토)
 
 
+def _sig6(v) -> float:
+    """유효숫자 6자리로 반올림(소수 자릿수로 자르면 아주 작은 값·σ 가 0 이 된다)."""
+    return float(f"{float(v):.6g}")
+
+
 def _resid_status(z) -> str:
     if z is None or z != z:
         return "판정불가"
@@ -1923,9 +1932,16 @@ def _stab_judge_frame(g: pd.DataFrame, method: str = "pooled") -> list[dict]:
                         z = (float(y[i]) - pred) / sig
             if z is not None:
                 z = rp.judge_z(z, float(y[i]), loq, kinds[i] in rp.CENSORED_KINDS)
+            # 관리 범위(차트용) — 판정과 같은 규칙: 높은 쪽은 max(예측+3σ, LOQ), 검열값(불검출·LOQ 미만)은 판정 제외
+            cens = kinds[i] in rp.CENSORED_KINDS
+            lo = hi = None
+            if pred is not None and sig is not None and not cens:
+                lo, hi = pred - 3 * sig, pred + 3 * sig
+                if loq is not None:
+                    hi = max(hi, loq)
             out.append({"batch": batch, "time": float(x[i]), "value": float(y[i]),
                         "pred": pred, "z": z, "sigma": sig, "status": _resid_status(z),
-                        "basis": basis, "req": reqs[i]})
+                        "basis": basis, "req": reqs[i], "lo": lo, "hi": hi, "censored": cens})
     return out
 
 
@@ -2122,8 +2138,13 @@ def stability_analysis(code: str, test_type: str, spec_low: float = 90.0,
             n_oot += 1
         elif st_ == "주의":
             n_warn += 1
-        tp_rows.append({"batch": p["batch"], "time": round(p["time"], 1), "meas": round(p["value"], 2),
-                        "pred": round(p["pred"], 2), "dev": round(float(p["z"]), 2),
+        # meas 는 자르지 않는다(예전 소수 둘째 자리 반올림 — 0.034 가 0.03 으로 보였다). sig = 그 점의 예측 σ
+        # (차트에 '추세 예측 ±3σ' 관리 범위를 그린다).
+        tp_rows.append({"batch": p["batch"], "time": round(p["time"], 1), "meas": _sig6(p["value"]),
+                        "pred": _sig6(p["pred"]), "dev": round(float(p["z"]), 2),
+                        "sig": None if p.get("sigma") is None else _sig6(p["sigma"]),
+                        "lo": None if p.get("lo") is None else _sig6(p["lo"]),
+                        "hi": None if p.get("hi") is None else _sig6(p["hi"]),
                         "judge": judge, "basis": p["basis"]})
     tp_batches = sorted({t["batch"] for t in tp_rows})
 

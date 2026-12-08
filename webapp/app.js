@@ -276,7 +276,7 @@ function normalItemsTable(lot) {
   const COLS = '2fr 1fr 1fr 1fr .9fr .8fr';
   const rows = items.map(it => `<div style="display:grid;grid-template-columns:${COLS};border-top:1px solid #f2f4f8">
     <div style="padding:10px 14px;font-size:13px;font-weight:600;color:#27303f">${esc(it.name)}${kindTag(it)}${baseNTag(it)}</div>
-    <div style="padding:10px 14px;text-align:right;font-family:${MONO};font-size:13px;color:#27303f">${fmtVal(it.val)}</div>
+    <div style="padding:10px 14px;text-align:right;font-family:${MONO};font-size:13px;color:#27303f">${fmtMeas(it.val, it.text, it.valKind)}</div>
     <div style="padding:10px 14px;text-align:right;font-family:${MONO};font-size:12.5px;color:#5b6573">${fmt(it.mean, it.mean != null && it.mean < 10 ? 3 : 1)}</div>
     <div style="padding:10px 14px;text-align:right;font-family:${MONO};font-size:12.5px;color:#5b6573">${fmt(it.sd, it.sd != null && it.sd < 10 ? 3 : 1)}</div>
     <div style="padding:10px 14px;text-align:right;font-family:${MONO};font-size:12.5px;font-weight:600;color:#16a34a">${sigStr(it.z)}</div>
@@ -320,7 +320,7 @@ function stabLotResidBox(lot) {
     const crit = it.status === '관리이탈';
     return `<div style="display:flex;gap:10px;align-items:center;margin-top:5px"><span style="font-size:10.5px;font-weight:600;padding:2px 8px;border-radius:999px;background:${crit ? '#fde0e0' : '#fdedc4'};color:${crit ? '#b91c1c' : '#b45309'}">${crit ? '관리이탈' : '주의'}</span>
       <b style="cursor:pointer;text-decoration:underline dotted" data-act="stabResidItem" data-item="${esc(it.name)}" data-group="${esc(it.group || '')}">${esc(it.name)}</b><span style="color:#8a94a6">${esc(it.group || '')}</span>
-      <span style="font-family:${MONO};color:#46536a">${it.time}개월 · ${fmtVal(it.val)} (추세 ${fmtVal(it.pred)}) · ${sigStr(it.z)}</span></div>`;
+      <span style="font-family:${MONO};color:#46536a">${it.time}개월 · ${fmtMeas(it.val)} (추세 ${fmtVal(it.pred)}) · ${sigStr(it.z)}</span></div>`;
   }).join('');
   const more = its.length > 12 ? `<div style="margin-top:5px;color:#8a94a6">외 ${its.length - 12}건</div>` : '';
   return `<div style="margin-top:13px;background:#fff;border:1px solid #e3e7ee;border-radius:11px;padding:12px 15px;font-size:12.5px;color:#27303f">
@@ -349,8 +349,8 @@ function ootStabTpTable() {
     return `<div style="display:grid;grid-template-columns:.8fr 1fr 1fr 1fr 1fr 1.2fr;border-top:1px solid #f2f4f8;background:${C.bg};font-size:12.5px">
         <div style="padding:10px 12px;font-family:${MONO};color:#5b6573">${multi ? esc(t.batch) : '·'}</div>
         <div style="padding:10px 12px;text-align:right;font-family:${MONO};color:#27303f">${t.time}</div>
-        <div style="padding:10px 12px;text-align:right;font-family:${MONO};color:#27303f">${fmt(t.meas, 2)}</div>
-        <div style="padding:10px 12px;text-align:right;font-family:${MONO};color:#5b6573">${fmt(t.pred, 2)}</div>
+        <div style="padding:10px 12px;text-align:right;font-family:${MONO};color:#27303f">${fmtMeas(t.meas)}</div>
+        <div style="padding:10px 12px;text-align:right;font-family:${MONO};color:#5b6573">${fmtVal(t.pred)}</div>
         <div style="padding:10px 12px;text-align:right;font-family:${MONO};font-weight:600;color:${devColor}">${(t.dev >= 0 ? '+' : '−') + Math.abs(t.dev).toFixed(2)}σ</div>
         <div style="padding:10px 12px"><span style="font-size:11.5px;font-weight:600;padding:3px 10px;border-radius:999px;background:${C.tb};color:${C.fg}">${judge}</span>${tag}</div></div>`;
   }).join('');
@@ -418,7 +418,7 @@ function ootResults() {
         <span style="font-size:15px;font-weight:600">${esc(it.name)}${kindTag(it)}${baseNTag(it)}</span>
         <span style="margin-left:auto;font-size:11.5px;font-weight:600;padding:4px 11px;border-radius:999px;background:${C.tagBg};color:${C.tagFg}">${esc(tagTxt)}</span></div>
       <div style="display:flex;align-items:baseline;gap:20px;margin-top:12px;flex-wrap:wrap">
-        <div><span style="font-size:11px;color:#8a94a6;margin-right:7px">결과값</span><span style="font-family:${MONO};font-size:23px;font-weight:600;color:#27303f">${fmtVal(it.val)}</span></div>
+        <div><span style="font-size:11px;color:#8a94a6;margin-right:7px">결과값</span><span style="font-family:${MONO};font-size:23px;font-weight:600;color:#27303f">${fmtMeas(it.val, it.text, it.valKind)}</span></div>
         <div style="font-family:${MONO};font-size:13px;color:#5b6573">μ ${fmt(it.mean, it.mean != null && it.mean < 10 ? 3 : 1)}</div>
         <div style="font-family:${MONO};font-size:13px;color:#5b6573">σ ${fmt(it.sd, it.sd != null && it.sd < 10 ? 3 : 1)}</div>
         <div style="font-family:${MONO};font-size:14px;font-weight:600;color:${C.dot}">${sigStr(it.z)}</div></div>
@@ -501,7 +501,7 @@ function ootCompData(comp) {
     // 같은 로트에 같은 항목이 두 줄이면 이탈 쪽을 그린다(items 가 먼저) — 이탈한 값이 정상 값에 가려지지 않게
     const it = (l.items || []).concat(l.normalItems || []).find(x => x.name === key.name && (key.group == null || (x.group || '') === key.group));
     if (it && it.val != null) {
-      rows.push([l.lot, it.val, l.seq || l.lot, it.status, it.z]);
+      rows.push([l.lot, it.val, l.seq || l.lot, it.status, it.z, it.text, it.valKind]);
       if (mean == null) { mean = it.mean; sd = it.sd; specLo = it.specLo; specHi = it.specHi; spec = it.spec; sdRaw = it.sdRaw; sdFloored = it.sdFloored; }
       if (it.loq != null) loq = it.loq;
       if (it.valKind) kinds[it.valKind] = (kinds[it.valKind] || 0) + 1;
@@ -515,6 +515,18 @@ function fmtVal(v) {
   if (v == null || !isFinite(v)) return '—';
   const a = Math.abs(v);
   return fmt(v, a === 0 ? 2 : a < 0.1 ? 4 : a < 10 ? 3 : 2);
+}
+
+// 측정값 표시 — LIMS 원문(text)이 같은 숫자면 원문 그대로(보고 자릿수 '0.50'), 아니면 값의 자릿수만큼(자릿수를 채우거나
+// 반올림하지 않는다 — 예전 fmtVal 은 0.50 을 '0.500', 차트 이름표는 0.48 을 '0.5' 로 보였다, 2026-12-09)
+function fmtMeas(v, text, kind) {
+  const t = text == null ? '' : String(text).trim();
+  if ((kind === '불검출' || kind === '정량한계미만') && t) return esc(t.slice(0, 20));   // '<0.05'·'ND' 를 '0' 으로 보이지 않게
+  if (v == null || !isFinite(v)) return '—';
+  const m = t.match(/^[+-]?(\d{1,3}(,\d{3})+|\d+)?(\.\d+)?/);              // 앞쪽 숫자 토큰('0.50 mg' → '0.50')
+  const tok = m && m[0] && /\d/.test(m[0]) ? m[0] : '';
+  if (tok && Math.abs(Number(tok.replace(/,/g, '')) - v) <= 1e-9 * Math.max(1, Math.abs(v))) return tok;
+  return Number(v).toLocaleString('ko-KR', { maximumSignificantDigits: 6 });
 }
 
 function isStabType(t) { return /안정성|stability|long ?term|ongoing|accel/i.test(t || ''); }
@@ -560,14 +572,21 @@ function buildOotStabPlotly() {
   const xMax = ticks[ticks.length - 1] + (step === 3 ? 0.6 : 1.5);
   const sigma = A.sigma;
   const data = [];
-  // 점의 판정 색은 서버 tpRows(한 점 뺀 회귀 예측 잔차)를 그대로 쓴다 — 고정 ±2σ/±3σ 띠는 그 판정과
-  // 맞지 않아(점마다 예측 범위가 다름) 그리지 않는다(2026-12-07 독립 검토).
-  const judged = new Map((A.tpRows || []).map(t => [`${t.batch}|${t.time}|${fmt(t.meas, 2)}`, t]));
+  // 점의 판정 색은 서버 tpRows(한 점 뺀 회귀 예측 잔차)를 그대로 쓴다 — 고정 ±3σ 가로띠는 그 판정과
+  // 맞지 않아(점마다 예측 범위가 다름) 점마다 '추세 예측 ±3σ' 세로 막대로 관리 범위를 그린다(2026-12-09 사용자 요청).
+  const mkey = v => Number(v).toPrecision(6);
+  const judged = new Map((A.tpRows || []).map(t => [`${t.batch}|${t.time}|${mkey(t.meas)}`, t]));
+  // 막대 = 서버가 낸 판정 한계(lo·hi — 높은 쪽 LOQ 반영, 불검출·LOQ 미만은 없음) — 판정과 화면이 어긋나지 않게
+  const rng = (A.tpRows || []).filter(t => t.lo != null && t.hi != null && t.pred != null && use.some(b => String(b.batch) === String(t.batch)));
+  if (rng.length) data.push({ x: rng.map(t => t.time), y: rng.map(t => t.pred), mode: 'markers', type: 'scatter', showlegend: false,
+    marker: { symbol: 'line-ew', size: 12, color: '#b42318', line: { color: '#b42318', width: 2 } },
+    error_y: { type: 'data', symmetric: false, array: rng.map(t => t.hi - t.pred), arrayminus: rng.map(t => t.pred - t.lo), color: 'rgba(180,35,24,0.55)', thickness: 2.2, width: 7 },
+    hovertemplate: rng.map(t => `배치 ${esc(t.batch)} · ${t.time}개월<br>관리 범위 ${fmtVal(t.lo)} ~ ${fmtVal(t.hi)}<br>(그 점을 뺀 추세 예측 ${fmtVal(t.pred)} ± 3σ)<extra></extra>`) });
   use.forEach(b => {
-    const st = b.pts.map(p => { const t = judged.get(`${b.batch}|${Math.round(p[0] * 10) / 10}|${fmt(p[1], 2)}`); return t ? tpStatus(t) : 'normal'; });
-    const dev = b.pts.map(p => { const t = judged.get(`${b.batch}|${Math.round(p[0] * 10) / 10}|${fmt(p[1], 2)}`); return t ? (t.dev >= 0 ? '+' : '−') + Math.abs(t.dev).toFixed(2) + 'σ' : '—'; });
+    const st = b.pts.map(p => { const t = judged.get(`${b.batch}|${Math.round(p[0] * 10) / 10}|${mkey(p[1])}`); return t ? tpStatus(t) : 'normal'; });
+    const dev = b.pts.map(p => { const t = judged.get(`${b.batch}|${Math.round(p[0] * 10) / 10}|${mkey(p[1])}`); return t ? (t.dev >= 0 ? '+' : '−') + Math.abs(t.dev).toFixed(2) + 'σ' : '—'; });
     const lineColor = st.map(() => '#fff');
-    data.push({ x: b.pts.map(p => p[0]), y: b.pts.map(p => p[1]), customdata: dev, mode: 'markers+text', text: b.pts.map(p => fmt(p[1], 1)), textposition: 'top center', textfont: { size: 10, color: '#46536a' }, marker: { color: st.map(k => k === 'crit' ? '#dc2626' : k === 'warn' ? '#f59e0b' : (b.color || '#2a78d6')), symbol: st.map(k => k === 'normal' ? 'circle' : 'diamond'), size: st.map(k => k === 'normal' ? 9 : 14), line: { color: lineColor, width: 1.3 } }, type: 'scatter', name: '배치 ' + b.batch, hovertemplate: `배치 ${b.batch}<br>%{x}개월 · %{y}<br>추세 예측 대비 %{customdata}<extra></extra>` });
+    data.push({ x: b.pts.map(p => p[0]), y: b.pts.map(p => p[1]), customdata: dev, mode: 'markers+text', text: b.pts.map(p => fmtMeas(p[1])), textposition: 'top center', textfont: { size: 10, color: '#46536a' }, marker: { color: st.map(k => k === 'crit' ? '#dc2626' : k === 'warn' ? '#f59e0b' : (b.color || '#2a78d6')), symbol: st.map(k => k === 'normal' ? 'circle' : 'diamond'), size: st.map(k => k === 'normal' ? 9 : 14), line: { color: lineColor, width: 1.3 } }, type: 'scatter', name: '배치 ' + b.batch, hovertemplate: `배치 ${b.batch}<br>%{x}개월 · %{y}<br>추세 예측 대비 %{customdata}<extra></extra>` });
     if (b.slope != null) {
       const xb = b.lastT || Math.max(...b.pts.map(p => p[0]));
       data.push({ x: [0, xb], y: [b.intercept, b.intercept + b.slope * xb], mode: 'lines', line: { color: b.color || '#2a78d6', width: 2 }, hoverinfo: 'skip', showlegend: false, type: 'scatter' });
@@ -602,8 +621,8 @@ function ootCompStabSection() {
     strip = `<div style="display:flex;gap:9px;flex-wrap:wrap;margin:14px 0 4px">
       ${tile('규격하한', A.specLow != null ? A.specLow : '—', '#b91c1c')}
       ${tile('규격상한', A.specHigh != null ? A.specHigh : '—', '#b91c1c')}
-      ${tile('최소값', fmt(pts.length ? Math.min(...pts) : null, 2))}
-      ${tile('최대값', fmt(pts.length ? Math.max(...pts) : null, 2))}
+      ${tile('최소값', fmtMeas(pts.length ? Math.min(...pts) : null))}
+      ${tile('최대값', fmtMeas(pts.length ? Math.max(...pts) : null))}
       ${tile('평균값', fmt(pts.length ? pts.reduce((a, c) => a + c, 0) / pts.length : null, 2))}
       ${tile('잔차 σ(통합)', (A.sigma != null && A.sigma > 1e-6) ? fmt(A.sigma, 3) : '≈0', '#6d28d9')}
       ${tile('시점 수', pts.length)}</div>`;
@@ -612,6 +631,7 @@ function ootCompStabSection() {
       <span style="display:flex;align-items:center;gap:5px"><span style="width:14px;height:0;border-top:2px solid #2a78d6"></span>추세선</span>
       <span style="display:flex;align-items:center;gap:5px"><span style="width:10px;height:10px;transform:rotate(45deg);background:#f59e0b"></span>주의(±2σ~3σ)</span>
       <span style="display:flex;align-items:center;gap:5px"><span style="width:10px;height:10px;transform:rotate(45deg);background:#dc2626"></span>관리이탈(±3σ 밖) — 그 점을 뺀 추세 예측 기준</span>
+      <span style="display:flex;align-items:center;gap:5px"><span style="width:7px;height:13px;border-top:2px solid #b42318;border-bottom:2px solid #b42318;background:linear-gradient(#b42318,#b42318) center/2px 100% no-repeat"></span><b style="color:#b42318">관리 범위 ±3σ</b>(세로 막대 — 점이 막대 밖이면 관리이탈 · 높은 쪽은 LOQ 까지 · 불검출·LOQ 미만은 막대 없음)</span>
       <span style="display:flex;align-items:center;gap:5px"><span style="width:14px;height:0;border-top:2px dashed #dc2626"></span>규격</span></div>`;
   }
   const body = S.ootStabLoading ? `<div style="padding:48px;text-align:center;color:#9aa4b4">시점 데이터 불러오는 중…</div>`
@@ -645,8 +665,8 @@ function ootCompSection() {
   const strip = `<div style="display:flex;gap:9px;flex-wrap:wrap;margin:14px 0 4px">
     ${tile('평균 μ', fmt(mean, mean != null && mean < 10 ? 3 : 2))}
     ${tile('표준편차 σ', fmt(sd, sd != null && sd < 10 ? 3 : 2), '#6d28d9')}
-    ${tile('최소값', fmt(vals.length ? Math.min(...vals) : null, 2))}
-    ${tile('최대값', fmt(vals.length ? Math.max(...vals) : null, 2))}
+    ${tile('최소값', fmtMeas(vals.length ? Math.min(...vals) : null))}
+    ${tile('최대값', fmtMeas(vals.length ? Math.max(...vals) : null))}
     ${tile('LOT 수', rows.length)}
     ${tile('주의(2~3σ)', nWarn, nWarn ? '#b45309' : '#27303f')}
     ${tile('경향이탈', nTrend, nTrend ? '#6d28d9' : '#27303f')}
@@ -658,7 +678,7 @@ function ootCompSection() {
     <span style="display:flex;align-items:center;gap:5px"><span style="width:9px;height:9px;border-radius:50%;background:#8b5cf6"></span>경향이탈(연속 규칙)</span>
     <span style="display:flex;align-items:center;gap:5px"><span style="width:14px;height:0;border-top:2px solid #888"></span>중심선 μ</span>
     <span style="display:flex;align-items:center;gap:5px"><span style="width:14px;height:0;border-top:2px dashed #eda100"></span>±2σ</span>
-    <span style="display:flex;align-items:center;gap:5px"><span style="width:14px;height:0;border-top:2px dotted #7c6fdd"></span>±3σ</span>
+    <span style="display:flex;align-items:center;gap:5px"><span style="width:16px;height:9px;background:rgba(22,163,74,0.12);border-top:2px solid #b42318;border-bottom:2px solid #b42318"></span>관리 범위 ±3σ(밖이면 관리이탈 · 불검출·LOQ 미만은 판정 제외)</span>
     <span style="display:flex;align-items:center;gap:5px"><span style="width:14px;height:0;border-top:2px dashed #c0392b"></span>규격 상·하한</span></div>`;
   const floorNote = sdFloored ? `<div style="margin:2px 0 8px;font-size:11.5px;color:#6d28d9;background:#f7f5ff;border:1px solid #e5ddfb;border-radius:8px;padding:7px 11px;display:inline-block">
     ⓘ 보고값이 반올림(분해능)돼 실측 σ=${fmt(sdRaw, 3)}가 매우 작아, <b>σ 하한(분해능 ${fmt(sd, 3)})</b>을 적용했습니다. 1단위 차이는 약 1σ로 판정됩니다.</div>` : '';
@@ -679,8 +699,12 @@ function buildOotCompPlotly() {
   const colors = rows.map(r => COL[r[3]] || '#2a78d6');                  // 서버 판정 색
   const flat = y => labels.map(() => y);
   const lim = (y, c, d, w) => ({ x: labels, y: flat(y), mode: 'lines', line: { color: c, width: w || 1.4, dash: d }, hoverinfo: 'skip', showlegend: false, type: 'scatter' });
+  // 관리 범위(±3σ) — 옅은 초록 띠 + 굵은 선 + 오른쪽 이름표로 늘 눈에 띄게(2026-12-09 사용자 요청).
+  // 높은 쪽 관리 한계는 서버 판정과 같이 max(μ+3σ, LOQ).
+  const ucl = loq != null ? Math.max(mean + 3 * sd, loq) : mean + 3 * sd, lcl = mean - 3 * sd;
   const data = [
-    lim(mean + 3 * sd, '#7c6fdd', 'dot'), lim(mean - 3 * sd, '#7c6fdd', 'dot'),
+    { x: labels, y: flat(lcl), mode: 'lines', line: { color: '#b42318', width: 2.2 }, hoverinfo: 'skip', showlegend: false, type: 'scatter' },
+    { x: labels, y: flat(ucl), mode: 'lines', line: { color: '#b42318', width: 2.2 }, fill: 'tonexty', fillcolor: 'rgba(22,163,74,0.07)', hoverinfo: 'skip', showlegend: false, type: 'scatter' },
     lim(mean + 2 * sd, '#eda100', 'dash'), lim(mean - 2 * sd, '#eda100', 'dash'),
     lim(mean, '#888', 'solid'),
   ];
@@ -690,15 +714,18 @@ function buildOotCompPlotly() {
   if (specLo != null) data.push(lim(specLo, '#c0392b', 'dash', 2));
   data.push(
     { x: labels, y: vals, mode: 'markers', marker: { color: colors, size: 9, line: { color: '#fff', width: 1.2 } }, showlegend: false, type: 'scatter',
-      hovertemplate: rows.map(r => `LOT ${esc(r[0])}<br>결과값 ${fmtVal(r[1])} (z=${r[4] == null ? '—' : Number(r[4]).toFixed(2)}, ${esc(r[3] || '—')})<extra></extra>`) },
+      hovertemplate: rows.map(r => `LOT ${esc(r[0])}<br>결과값 ${fmtMeas(r[1], r[5], r[6])} (z=${r[4] == null ? '—' : Number(r[4]).toFixed(2)}, ${esc(r[3] || '—')})<extra></extra>`) },
   );
   // y축 범위: 규격선까지 보이도록 여유 확보
-  const ys = vals.concat([mean + 3 * sd, mean - 3 * sd]);
+  const ys = vals.concat([ucl, lcl]);
   if (specHi != null) ys.push(specHi);
   if (loq != null) ys.push(loq);
   if (specLo != null) ys.push(specLo);
   const ymin = Math.min(...ys), ymax = Math.max(...ys), pad = (ymax - ymin) * 0.08 || 1;
-  const anno = [];
+  const anno = [
+    { xref: 'paper', x: 0, y: ucl, xanchor: 'left', yanchor: 'bottom', text: `<b>관리 상한 ${fmtVal(ucl)}</b> (${loq != null && loq > mean + 3 * sd ? 'LOQ' : 'μ+3σ'})`, showarrow: false, font: { size: 10.5, color: '#b42318' }, bgcolor: 'rgba(255,255,255,.85)' },
+    { xref: 'paper', x: 0, y: lcl, xanchor: 'left', yanchor: 'top', text: `<b>관리 하한 ${fmtVal(lcl)}</b> (μ−3σ)`, showarrow: false, font: { size: 10.5, color: '#b42318' }, bgcolor: 'rgba(255,255,255,.85)' },
+  ];
   if (loq != null) anno.push({ xref: 'paper', x: 1, y: loq, xanchor: 'right', yanchor: 'top', text: `LOQ ${fmtVal(loq)}`, showarrow: false, font: { size: 10, color: '#4338ca' } });
   if (specHi != null) anno.push({ xref: 'paper', x: 1, y: specHi, xanchor: 'right', yanchor: 'bottom', text: `기준상한 ${specHi}`, showarrow: false, font: { size: 10, color: '#c0392b' } });
   if (specLo != null) anno.push({ xref: 'paper', x: 1, y: specLo, xanchor: 'right', yanchor: 'top', text: `기준하한 ${specLo}`, showarrow: false, font: { size: 10, color: '#c0392b' } });
@@ -860,7 +887,7 @@ function buildPlotly(A) {
     data.push({ x: [0, x1], y: [b.intercept, b.intercept + b.slope * x1], mode: 'lines', line: { color: b.color, width: 2 }, name: '배치 ' + b.batch, legendgroup: b.batch, hoverinfo: 'skip', type: 'scatter' });
   });
   A.batches.forEach(b => {
-    data.push({ x: b.pts.map(p => p[0]), y: b.pts.map(p => p[1]), mode: 'markers+text', text: b.pts.map(p => fmt(p[1], 1)), textposition: 'top center', textfont: { size: 10, color: '#46536a' }, marker: { color: b.color, size: 9, line: { color: '#fff', width: 1.5 } }, name: '배치 ' + b.batch, legendgroup: b.batch, showlegend: false, type: 'scatter', hovertemplate: `배치 ${b.batch}<br>%{x}개월 · 함량 %{y}<extra></extra>` });
+    data.push({ x: b.pts.map(p => p[0]), y: b.pts.map(p => p[1]), mode: 'markers+text', text: b.pts.map(p => fmtMeas(p[1])), textposition: 'top center', textfont: { size: 10, color: '#46536a' }, marker: { color: b.color, size: 9, line: { color: '#fff', width: 1.5 } }, name: '배치 ' + b.batch, legendgroup: b.batch, showlegend: false, type: 'scatter', hovertemplate: `배치 ${b.batch}<br>%{x}개월 · 함량 %{y}<extra></extra>` });
   });
   const shapes = [], annotations = [];
   if (specLow != null) { shapes.push({ type: 'line', x0: 0, x1: xMax, y0: specLow, y1: specLow, line: { color: '#dc2626', width: 1.5, dash: 'dash' } }); annotations.push({ x: xMax, y: specLow, xanchor: 'right', yanchor: 'bottom', text: '규격하한 ' + specLow, showarrow: false, font: { size: 10, color: '#dc2626' } }); }
