@@ -392,3 +392,70 @@ def test_screen_code_is_revalidated_every_time():
     assert r.status_code == 200 and r.headers.get("cache-control") == "no-cache"
     html = c.get("/").text
     assert "app.js?v=" in html and "app.js?v=20261111" not in html
+
+
+def test_rule_groups_match_we_rules_and_name_partner_lots():
+    """경향이탈 설명(ruleInfo)은 판정(_we_run_rules)과 같은 점에만 붙고, 함께 걸린 점을 모두 담는다."""
+    import random
+    import kdp_core
+    rnd = random.Random(7)
+    for _ in range(2000):
+        zs = [rnd.gauss(0, 1.6) for _ in range(rnd.randint(0, 12))]
+        r2, r3 = kdp_core._we_run_rules(zs)
+        g = kdp_core._we_rule_groups(zs)
+        for i in range(len(zs)):
+            names = {n for n, _s, _m in g.get(i, [])}
+            assert ("연속3중2점 >2σ" in names) == r2[i] and ("연속5중4점 >1σ" in names) == r3[i]
+            for _n, side, mem in g.get(i, []):
+                assert i in mem and all(zs[j] * side > 0 for j in mem)
+    assert kdp_core._we_rule_groups([0.3, 2.4, -0.5, 2.6, 0.2]) == {1: [("연속3중2점 >2σ", 1, [1, 3])], 3: [("연속3중2점 >2σ", 1, [1, 3])]}
+
+
+def test_rules_manual_numbers_match_code():
+    """메뉴얼(webapp/rules.js) 예시·상수가 계산 코드와 같은지 — 규칙을 바꾸면 이 시험이 메뉴얼 손질을 알린다."""
+    import os
+    import pandas as pd
+    import kdp_core
+    import oot_alarm  # noqa: F401  (알림 정책 이름 확인용 import 가 깨지지 않는지)
+    txt = open(os.path.join(os.path.dirname(__file__), "..", "webapp", "rules.js"), encoding="utf-8").read()
+    assert kdp_core.STAB_MIN_TIMES == 4 and "4개 이상" in txt
+    assert kdp_core.STAGE_RECENT == 10 and kdp_core.STAGE_MAX_IN_RECENT == 2 and "최근 10배치 중 2배치" in txt
+    mu, sr, R, sd = kdp_core._base_stats([24, 24, 25, 24, 24, 25, 24, 26])
+    assert (mu, round(sr, 3), R, sd) == (24.5, 0.756, 1.0, 1.0) and "s = 0.756" in txt
+    mu, sr, R, sd = kdp_core._base_stats([99.8, 100.2, 100.0, 99.6, 100.4, 100.1, 99.9, 100.3, 99.7, 101.6])
+    assert round(mu, 2) == 100.16 and round(sd, 3) == 0.568 and round((101.6 - mu) / sd, 2) == 2.54
+    assert f"{mu - 3 * sd:.2f} ~ {mu + 3 * sd:.2f}" in txt
+    rows = []
+    for b, ys in [("A", [100.2, 99.8, 99.3, 99.0, 98.5]), ("B", [100.0, 99.7, 99.2, 98.8, 98.4]), ("C", [100.1, 99.7, 97.9, 98.9, 98.5])]:
+        rows += [{"제조번호": b, "시점(개월)": t, "결과값": y, "값해석": "숫자", "의뢰번호": "R"} for t, y in zip([0, 3, 6, 9, 12], ys)]
+    p = [p for p in kdp_core._stab_judge_frame(pd.DataFrame(rows)) if p["batch"] == "C" and p["time"] == 6][0]
+    assert p["status"] == "관리이탈" and f"{p['lo']:.2f} ~ {p['hi']:.2f}" in txt
+    rows += [{"제조번호": "D", "시점(개월)": t, "결과값": y, "값해석": "숫자", "의뢰번호": "R"} for t, y in [(0, 100.1), (3, 98.2)]]
+    p = [p for p in kdp_core._stab_judge_frame(pd.DataFrame(rows)) if p["batch"] == "D" and p["time"] == 3][0]
+    assert p["basis"] == "다른 배치 추세" and p["status"] == "관리이탈" and f"z = −{abs(p['z']):.1f}" in txt
+    assert f"예측 {p['pred']:.2f} · σ' {p['sigma']:.3f}" in txt
+
+
+def test_lot_items_carry_rule_info_for_trend():
+    """경향이탈 항목은 ruleInfo(규칙·방향·함께 걸린 LOT)를 싣는다."""
+    import kdp_core
+    import pandas as pd
+    vals = [100.0, 100.1, 99.9, 100.0, 100.2, 99.8, 100.1, 99.9, 100.0, 100.1, 100.15, 100.16, 100.0, 100.17, 100.18]
+    df = pd.DataFrame({"제조번호": [f"24{i:03d}" for i in range(len(vals))], "대분류": "함량", "시험항목": "X",
+                       "LOT결과_0제외": [str(v) for v in vals], "OOT_구간분류_히트맵": "", "확인_평균": "", "확인_표준편차": "1"})
+    judged, _ = kdp_core.judge_rows(df)
+    tr = judged[judged["_상태"] == "경향이탈"]
+    for _, r in tr.iterrows():
+        info = r["_rule_info"]
+        assert info and all(r["제조번호"] in g["lots"] and g["side"] in ("높음", "낮음") for g in info)
+
+
+def test_rules_manual_false_zero_and_small_n_claims():
+    """메뉴얼의 '거짓 0 → 원문 숫자' · '표본 적으면 이탈 불가' 설명이 코드와 맞는지."""
+    import math
+    import os
+    import kdp_core
+    txt = open(os.path.join(os.path.dirname(__file__), "..", "webapp", "rules.js"), encoding="utf-8").read()
+    assert kdp_core._FALSE_ZERO_USE_TEXT and "원문 숫자(99.5)를 씁니다" in txt
+    zmax = lambda n: (n - 1) / math.sqrt(n)
+    assert zmax(10) < 3 < zmax(11) and zmax(5) < 2 < zmax(6) and "n ≤ 10 이면 관리이탈이 나올 수 없고" in txt

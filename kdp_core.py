@@ -795,6 +795,23 @@ def _we_run_rules(zs: list) -> tuple:
     return r2, r3
 
 
+def _we_rule_groups(zs: list) -> dict:
+    """_we_run_rules 와 같은 창으로, 점마다 '함께 걸린 점들'을 모은다(화면 설명용 — 판정은 _we_run_rules).
+    반환: {점 번호: [(규칙 이름, 방향 +1/-1, [함께 걸린 점 번호…]), …]}."""
+    acc = {}
+    for size, need, lim, name in ((3, 2, 2, "연속3중2점 >2σ"), (5, 4, 1, "연속5중4점 >1σ")):
+        for i in range(size - 1, len(zs)):
+            for side in (1, -1):
+                hits = [j for j in range(i - size + 1, i + 1) if zs[j] * side > lim]
+                if len(hits) >= need:
+                    for j in hits:
+                        acc.setdefault((j, name, side), set()).update(hits)
+    out = {}
+    for (j, name, side), mem in sorted(acc.items()):
+        out.setdefault(j, []).append((name, side, sorted(mem)))
+    return out
+
+
 def _ord_series(pdf: pd.DataFrame) -> pd.Series:
     """시계열 정렬키(_ord) — 화면 관리도·엑셀 보고서가 같은 LOT 순서를 쓰도록 한곳에서 만든다.
     의뢰일자(원료 등 제조번호 채번이 불규칙한 경우) 우선, 없으면 제조번호.
@@ -855,6 +872,7 @@ def judge_rows(pdf: pd.DataFrame, year: Optional[str] = None) -> tuple[pd.DataFr
     base = {}          # (대분류, 시험항목) -> {"mu","sd","sd_raw","R","n"}
     sample_info = None                 # 상단 표본 안내(로트 기준)
     rule_tags = {}                     # pdf index -> [연속규칙 태그]
+    rule_info = {}                     # pdf index -> [{rule, side, lots}] (화면 설명용 — 함께 걸린 LOT)
     MIN = 20
     # 표시·판정 대상 로트: 연도 선택 시 그 연도만(보충 없음), '전체'면 전 이력.
     # 어느 경우든 μ·σ는 대상 로트의 실제 값으로 재계산(Tableau 사전값 미사용) → 일관 판정.
@@ -904,6 +922,8 @@ def judge_rows(pdf: pd.DataFrame, year: Optional[str] = None) -> tuple[pd.DataFr
             for ix, z in zip(idx, zs):
                 z_map[ix] = z
             r2, r3 = _we_run_rules(zs)
+            groups = _we_rule_groups(zs)
+            lots_q = q["제조번호"].astype(str).tolist()
             for k, ix in enumerate(idx):
                 z, az, tags = zs[k], abs(zs[k]), []
                 if r2[k]:
@@ -921,6 +941,9 @@ def judge_rows(pdf: pd.DataFrame, year: Optional[str] = None) -> tuple[pd.DataFr
                 status_map[ix] = st
                 if tags:
                     rule_tags[ix] = tags
+                    rule_info[ix] = [{"rule": nm, "side": "높음" if sd_ > 0 else "낮음",
+                                      "lots": list(dict.fromkeys(lots_q[j] for j in mem))}   # 한 LOT 두 줄이면 한 번만
+                                     for nm, sd_, mem in groups.get(k, [])]
         pdf["_상태"] = pdf.index.map(lambda i: status_map.get(i, "데이터부족"))
         pdf["_z"] = pdf.index.map(lambda i: z_map.get(i, float("nan")))
 
@@ -931,6 +954,7 @@ def judge_rows(pdf: pd.DataFrame, year: Optional[str] = None) -> tuple[pd.DataFr
                                index=pdf.index, dtype=object)
     pdf["_rules"] = pd.Series([rule_tags.get(i, []) for i in pdf.index], index=pdf.index, dtype=object)
     pdf["_loq"] = pd.Series([base.get(k, {}).get("loq") for k in keys], index=pdf.index, dtype=object)
+    pdf["_rule_info"] = pd.Series([rule_info.get(i) for i in pdf.index], index=pdf.index, dtype=object)
     return pdf, {"name": name, "years": years, "sample_info": sample_info}
 
 
@@ -959,6 +983,9 @@ def lots_from_judged(pdf: pd.DataFrame) -> list[dict]:
             txt = "" if raw_t is None or (isinstance(raw_t, float) and raw_t != raw_t) else str(raw_t).strip()
             if txt and txt.lower() != "nan":
                 d["text"] = txt[:40]                       # LIMS 결과 원문 — 화면이 보고 자릿수 그대로 보이게(0.50 → '0.500' 방지)
+            ri = r.get("_rule_info")
+            if isinstance(ri, list) and ri:
+                d["ruleInfo"] = ri                         # 경향이탈 설명 — 규칙·방향·함께 걸린 LOT
             return d
 
         def _item_core(r):
@@ -2143,6 +2170,7 @@ def stability_analysis(code: str, test_type: str, spec_low: float = 90.0,
         tp_rows.append({"batch": p["batch"], "time": round(p["time"], 1), "meas": _sig6(p["value"]),
                         "pred": _sig6(p["pred"]), "dev": round(float(p["z"]), 2),
                         "sig": None if p.get("sigma") is None else _sig6(p["sigma"]),
+                        "req": p.get("req") or None,
                         "lo": None if p.get("lo") is None else _sig6(p["lo"]),
                         "hi": None if p.get("hi") is None else _sig6(p["hi"]),
                         "judge": judge, "basis": p["basis"]})
