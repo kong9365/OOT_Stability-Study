@@ -380,3 +380,15 @@ def test_chart_limits_follow_judgement_rules():
 def test_sig6_keeps_small_values():
     import kdp_core
     assert kdp_core._sig6(0.00012) == 0.00012 and kdp_core._sig6(1.23e-5) == 1.23e-5 and kdp_core._sig6(99.366667) == 99.3667
+
+
+def test_screen_code_is_revalidated_every_time():
+    """화면 코드(js)는 Cache-Control: no-cache — 배포 뒤 예전 app.js 를 캐시에서 쓰지 않게(2026-12-09).
+    index.html 의 app.js 버전 표시는 이번 판."""
+    from fastapi.testclient import TestClient
+    import dashboard_api
+    c = TestClient(dashboard_api.app)
+    r = c.get("/app.js")
+    assert r.status_code == 200 and r.headers.get("cache-control") == "no-cache"
+    html = c.get("/").text
+    assert "app.js?v=" in html and "app.js?v=20261111" not in html

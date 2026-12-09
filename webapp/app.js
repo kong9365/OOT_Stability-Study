@@ -1812,8 +1812,10 @@ function plotGroupChart(el, p) {
   const colors = vals.map(v => { const z = Math.abs((v - p.mean) / p.std); return z > 3 ? '#d03b3b' : z > 2 ? '#eda100' : '#2a78d6'; });
   const flat = y => labels.map(() => y);
   const lim = (y, c, d) => ({ x: labels, y: flat(y), mode: 'lines', line: { color: c, width: 1.4, dash: d }, hoverinfo: 'skip', showlegend: false, type: 'scatter' });
+  // 관리 범위(±3σ) — OOT 빠른 조회 관리도와 같이 옅은 띠 + 굵은 선 + 이름표로 늘 보이게(2026-12-09)
   const data = [
-    lim(p.ucl_3s, '#7c6fdd', 'dot'), lim(p.lcl_3s, '#7c6fdd', 'dot'),
+    { x: labels, y: flat(p.lcl_3s), mode: 'lines', line: { color: '#b42318', width: 2.2 }, hoverinfo: 'skip', showlegend: false, type: 'scatter' },
+    { x: labels, y: flat(p.ucl_3s), mode: 'lines', line: { color: '#b42318', width: 2.2 }, fill: 'tonexty', fillcolor: 'rgba(22,163,74,0.07)', hoverinfo: 'skip', showlegend: false, type: 'scatter' },
     lim(p.ucl_2s, '#eda100', 'dash'), lim(p.lcl_2s, '#eda100', 'dash'),
     lim(p.mean, '#888', 'solid'),
     {
@@ -1825,6 +1827,10 @@ function plotGroupChart(el, p) {
     height: 300, margin: { l: 50, r: 16, t: 8, b: 90 },
     xaxis: { title: '', type: 'category', tickangle: -50, tickfont: { size: 8 }, gridcolor: '#f5f6f9' },
     yaxis: { title: '', gridcolor: '#eef1f5', zeroline: false },
+    annotations: [
+      { xref: 'paper', x: 0, y: p.ucl_3s, xanchor: 'left', yanchor: 'bottom', text: `<b>관리 상한 ${fmtVal(p.ucl_3s)}</b> (μ+3σ)`, showarrow: false, font: { size: 10.5, color: '#b42318' }, bgcolor: 'rgba(255,255,255,.85)' },
+      { xref: 'paper', x: 0, y: p.lcl_3s, xanchor: 'left', yanchor: 'top', text: `<b>관리 하한 ${fmtVal(p.lcl_3s)}</b> (μ−3σ)`, showarrow: false, font: { size: 10.5, color: '#b42318' }, bgcolor: 'rgba(255,255,255,.85)' },
+    ],
     plot_bgcolor: '#fff', paper_bgcolor: '#fff', font: { family: 'Pretendard Variable, sans-serif', size: 11 }, hovermode: 'closest',
   };
   window.Plotly.newPlot(el, data, layout, { displayModeBar: false, responsive: true });

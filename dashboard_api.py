@@ -44,6 +44,16 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 
 
 @app.middleware("http")
+async def _no_stale_assets(request, call_next):
+    """화면 코드(js·css)는 매번 서버에 새 판인지 묻게 한다(ETag 로 바뀌지 않았으면 304 — 가볍다).
+    index.html 의 app.js?v=… 를 손으로 올리지 않은 배포에서 브라우저가 예전 화면 코드를 쓰던 것(2026-12-09)."""
+    resp = await call_next(request)
+    if request.url.path.endswith((".js", ".css", ".html")):
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+@app.middleware("http")
 async def _remember_user(request, call_next):
     """플랫폼 메일 수신자 사전 — 들어온 사람의 SSO 머리말(사용자 ID·이메일)을 기억한다(실패 무시)."""
     try:
