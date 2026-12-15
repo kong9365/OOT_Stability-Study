@@ -43,17 +43,78 @@ def test_old_manifest_without_per_table_times_counts_as_new_once():
     assert lu.new_load(bad, _loads()) == ["lims_dbo_cm_item_info"]
 
 
-def test_auto_exit_codes(monkeypatch):
-    """새 적재 없음 10 · 적재 중 11 — 무거운 읽기(build)를 하지 않는다."""
+class _Clock:
+    """_sleep 이 부를 때마다 시계를 그만큼 앞으로 — 실제로 기다리지 않는다."""
+    def __init__(self):
+        self.t, self.slept = 0.0, []
+
+    def sleep(self, sec):
+        self.slept.append(sec)
+        self.t += sec
+
+    def clock(self):
+        return self.t
+
+
+def _auto(monkeypatch, seq, built=None):
+    """dbx_loads 가 seq 의 (loads, now) 를 차례로 돌려준다. 마지막 것은 되풀이."""
+    c = _Clock()
+    items = list(seq)
+    calls = {"n": 0, "build": 0}
+
+    def loads():
+        i = min(calls["n"], len(items) - 1)
+        calls["n"] += 1
+        return items[i]
+
+    def build(p):
+        import os
+        assert not os.path.exists(p), "다시 읽을 때 앞 판을 지우지 않음(실제 duckdb 는 같은 표를 못 만든다)"
+        open(p, "wb").close()
+        calls["build"] += 1
+        if built:
+            built(calls)
+        return {"row_counts": {}, "data_as_of": T0.isoformat(), "ingested_max": {}}
+
     monkeypatch.setattr(lu.dbx, "_service_principal_credentials", lambda: ("a", "b", "t"))
     monkeypatch.setattr(lu, "_bucket", lambda: (None, "b"))
-    monkeypatch.setattr(lu, "build", lambda p: (_ for _ in ()).throw(AssertionError("읽으면 안 됨")))
     monkeypatch.setattr(lu, "_previous", lambda s3, b: _prev(_loads()))
-    monkeypatch.setattr(lu, "dbx_loads", lambda: (_loads(), T0 + timedelta(minutes=30)))
+    monkeypatch.setattr(lu, "dbx_loads", loads)
+    monkeypatch.setattr(lu, "build", build)
+    monkeypatch.setattr(lu, "_check_shrink", lambda prev, counts: (_ for _ in ()).throw(SystemExit("올리기 단계까지 옴")))
+    monkeypatch.setattr(lu, "_sleep", c.sleep)
+    monkeypatch.setattr(lu, "_clock", c.clock)
+    return c, calls
+
+
+def test_no_new_load_exits_10_without_reading(monkeypatch):
+    c, calls = _auto(monkeypatch, [(_loads(), T0 + timedelta(minutes=30))])
     assert lu.main(auto=True) == 10
+    assert calls["build"] == 0 and c.slept == []
+
+
+def test_waits_while_loading_then_reads(monkeypatch):
+    """적재 중(가장 새 적재 3분 전)이면 다음 회차로 미루지 않고 기다렸다가, 조용해지면 그 회차에서 읽는다."""
+    L1 = _loads(lims_dbo_cm_item_info=T0 + timedelta(hours=2))                       # 16:18 쯤 첫 표
+    L2 = _loads(lims_dbo_cm_item_info=T0 + timedelta(hours=2),
+                lims_dbo_test_testitem_result=T0 + timedelta(hours=2, minutes=5))    # 몇 분 뒤 다음 표
+    end = T0 + timedelta(hours=2, minutes=5)
+    seq = [(L1, T0 + timedelta(hours=2, minutes=3)),
+           (L2, end + timedelta(minutes=1)),
+           (L2, end + timedelta(minutes=lu.QUIET_MIN - 1)),   # 아직
+           (L2, end + timedelta(minutes=lu.QUIET_MIN)),       # 꼭 QUIET_MIN — 조용해짐 → 읽기
+           (L2, end + timedelta(minutes=lu.QUIET_MIN + 3))]   # 읽은 뒤 확인: 같음
+    c, calls = _auto(monkeypatch, seq)
+    with pytest.raises(SystemExit, match="올리기"):
+        lu.main(auto=True)
+    assert calls["build"] == 1 and len(c.slept) == 3
+
+
+def test_gives_up_after_wait_max(monkeypatch):
     newer = _loads(lims_dbo_test_order_result=T0 + timedelta(hours=2))
-    monkeypatch.setattr(lu, "dbx_loads", lambda: (newer, T0 + timedelta(hours=2, minutes=5)))
+    c, calls = _auto(monkeypatch, [(newer, T0 + timedelta(hours=2, minutes=1))])   # 늘 1분 전 — 끝나지 않음
     assert lu.main(auto=True) == 11
+    assert calls["build"] == 0 and sum(c.slept) <= lu.WAIT_MAX_MIN * 60
 
 
 def test_sub_second_times_do_not_make_the_same_load_new():
@@ -65,15 +126,31 @@ def test_sub_second_times_do_not_make_the_same_load_new():
     assert lu.new_load(full, fine) == []
 
 
-def test_loads_changed_while_reading_is_not_uploaded(monkeypatch):
-    """읽는 동안 새 적재가 시작되면(점검 때와 읽은 뒤 적재 시각이 다르면) 올리지 않고 11."""
-    newer = _loads(lims_dbo_test_order_result=T0 + timedelta(hours=2))
-    seq = iter([(newer, T0 + timedelta(hours=3)), (_loads(lims_dbo_test_order_result=T0 + timedelta(hours=4)), T0 + timedelta(hours=4))])
-    monkeypatch.setattr(lu.dbx, "_service_principal_credentials", lambda: ("a", "b", "t"))
-    monkeypatch.setattr(lu, "_bucket", lambda: (None, "b"))
-    monkeypatch.setattr(lu, "_previous", lambda s3, b: _prev(_loads()))
-    monkeypatch.setattr(lu, "dbx_loads", lambda: next(seq))
-    monkeypatch.setattr(lu, "build", lambda p: {"row_counts": {}, "data_as_of": T0.isoformat(), "ingested_max": {}})
+def test_loads_changed_while_reading_waits_and_reads_again(monkeypatch):
+    """읽는 동안 새 적재가 들어오면 그 판은 올리지 않고, 적재가 끝나길 기다렸다가 다시 읽는다."""
+    A = _loads(lims_dbo_test_order_result=T0 + timedelta(hours=2))
+    B = _loads(lims_dbo_test_order_result=T0 + timedelta(hours=4))
+    seq = [(A, T0 + timedelta(hours=3)),          # 점검: 끝난 적재 A
+           (B, T0 + timedelta(hours=4, minutes=2)),   # 읽은 뒤: B 로 바뀜
+           (B, T0 + timedelta(hours=4, minutes=2)),   # 다시 기다림: 아직 적재 중
+           (B, T0 + timedelta(hours=4, minutes=lu.QUIET_MIN + 1)),  # 조용해짐 → 다시 읽기
+           (B, T0 + timedelta(hours=4, minutes=lu.QUIET_MIN + 4))]  # 읽은 뒤: 같음
+    c, calls = _auto(monkeypatch, seq)
+    with pytest.raises(SystemExit, match="올리기"):
+        lu.main(auto=True)
+    assert calls["build"] == 2 and len(c.slept) == 1
+
+
+def test_loads_keep_changing_gives_up(monkeypatch):
+    n = {"i": 0}
+
+    def ever_new():
+        n["i"] += 1
+        t = T0 + timedelta(hours=n["i"])
+        return _loads(lims_dbo_test_order_result=t), t + timedelta(minutes=20)
+
+    _auto(monkeypatch, [(None, None)])
+    monkeypatch.setattr(lu, "dbx_loads", ever_new)
     assert lu.main(auto=True) == 11
 
 
@@ -88,3 +165,44 @@ def test_clock_mismatch_refuses(monkeypatch):
     rows = [{"t": t, "m": utc_text(now - timedelta(hours=1)), "now": utc_text(now)} for t in lu.snap.COLUMNS]
     loads, got = lu.dbx_loads()
     assert abs((got - now).total_seconds()) < 1 and len(loads) == len(lu.snap.COLUMNS)
+
+
+def test_whole_run_stays_within_run_max(monkeypatch):
+    """읽을 때마다 적재가 바뀌고 읽기가 20분씩 걸려도, 회차 마감(RUN_MAX_MIN)이 모자라면 다시 읽지 않고 11."""
+    c, calls = _auto(monkeypatch, [(None, None)])
+    n = {"i": 0}
+
+    def ever_new():
+        n["i"] += 1
+        t = T0 + timedelta(hours=n["i"])
+        return _loads(lims_dbo_test_order_result=t), t + timedelta(minutes=lu.QUIET_MIN + 5)
+
+    def slow_build(p):
+        calls["build"] += 1
+        c.t += 20 * 60
+        return {"row_counts": {}, "data_as_of": T0.isoformat(), "ingested_max": {}}
+
+    monkeypatch.setattr(lu, "dbx_loads", ever_new)
+    monkeypatch.setattr(lu, "build", slow_build)
+    assert lu.main(auto=True) == 11
+    assert calls["build"] == 2 and c.t <= lu.RUN_MAX_MIN * 60
+
+
+def test_slow_query_is_not_a_clock_error(monkeypatch):
+    """질의가 20분 걸려도(current_timestamp 는 시작 시각) 시간대 오류로 보지 않는다."""
+    now = datetime.now(lu.KST)
+    start = now - timedelta(minutes=20)
+    utc_text = lambda t: t.astimezone(lu.timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")
+    rows = [{"t": t, "m": utc_text(start - timedelta(hours=1)), "now": utc_text(start)} for t in lu.snap.COLUMNS]
+    real = lu.datetime
+    seq = [start, now]
+
+    class _DT(real):
+        @classmethod
+        def now(cls, tz=None):
+            return seq.pop(0) if seq else now
+
+    monkeypatch.setattr(lu, "datetime", _DT)
+    monkeypatch.setattr(lu.dbx, "query", lambda sql: rows)
+    loads, got = lu.dbx_loads()
+    assert len(loads) == len(lu.snap.COLUMNS)
