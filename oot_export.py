@@ -499,9 +499,10 @@ def run_once(store, query=None, wait_fresh: bool = False, keep: int = KEEP,
                                 "data_as_of": str(src.get("data_as_of") or "")}
                                if src.get("source") == "snapshot" else {"source": str(src.get("source") or "")})
         new = save_version(store, meta, gz, keep)
-        write_state(store, built_loads={t: _iso(x) for t in LOAD_TABLES for x in (_parse_ts(by_table.get(t)),) if x})
         store.write(CHECKED, _json_bytes({"export_id": meta["export_id"], "data_latest": meta["data_latest"],
                                           "checked_at": _iso(now_fn())}), "application/json")
+        # 확인 표를 먼저 쓴다 — 실패하면 built_loads 가 그대로라 다음 일정이 다시 만든다(독립 보안 검토 12-20)
+        write_state(store, built_loads={t: _iso(x) for t in LOAD_TABLES for x in (_parse_ts(by_table.get(t)),) if x})
         attempt.update(ok=True, export_id=meta["export_id"], new_version=new, reason=fresh["reason"])
         if src.get("source") == "snapshot":
             write_state(store, snapshot_built_at=str(src.get("built_at") or ""))
