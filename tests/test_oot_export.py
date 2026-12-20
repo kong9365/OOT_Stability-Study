@@ -586,3 +586,19 @@ def test_old_state_without_start_time_retries_a_snapshot_never_finished(tmp_path
     oot_export.write_state(store2, attempt_day=at_kst(10, 0).date().isoformat(), snapshot_built_at=latest["built_at"],
                            last_attempt={"at": "2026-10-04T01:10:00Z", "ok": True, "lims_source": "snapshot", "reason": ""})
     assert oot_export.maybe_start_scheduled(store2, at_kst(10, 30), start, lambda: latest) == "done-today"   # 사본 뒤에 끝난 시도가 있음
+
+
+
+def test_heavy_lock_does_not_wait_when_locking_is_unsupported(tmp_path, monkeypatch):
+    import errno
+    import sys
+    import types
+    import heavy_lock
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+
+    def flock(f, op):
+        raise OSError(errno.ENOLCK, "no locks")
+    monkeypatch.setitem(sys.modules, "fcntl", types.SimpleNamespace(LOCK_EX=2, LOCK_NB=4, LOCK_UN=8, flock=flock))
+    slept = []
+    with heavy_lock.heavy(wait_sec=60, sleep_fn=slept.append) as got:
+        assert got is False and slept == []                                   # 잠금을 못 쓰는 곳 — 바로 잠금 없이

@@ -574,6 +574,13 @@ def _marker_fresh(marker, now: datetime, inst: str | None = None) -> bool:
     mine, cur = str((marker or {}).get("inst") or ""), (_instance() if inst is None else inst)
     if mine and cur and mine != cur:                   # 다른 기동(꺼진 컨테이너)이 남긴 표지 — 15분 지나면 낡은 것
         return (now - t).total_seconds() < OTHER_INST_STALE_SEC
+    if mine and cur and mine == cur and os.name == "posix":
+        try:                                           # 같은 기동인데 그 프로세스가 없음(자식만 죽음) — 기다리지 않는다
+            os.kill(int((marker or {}).get("pid")), 0)
+        except ProcessLookupError:
+            return False
+        except Exception:
+            pass
     return True
 
 

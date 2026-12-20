@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import time
 
@@ -40,7 +41,9 @@ def heavy(wait_sec: float = WAIT_SEC, tick=None, poll_sec: float = 5.0, sleep_fn
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 got = True
                 break
-            except OSError:
+            except OSError as e:
+                if e.errno not in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK, None):
+                    break                    # 이 파일 시스템은 잠금을 못 씀 — 기다리지 않고 잠금 없이
                 if clock() - t0 >= wait_sec:
                     break
                 if tick:
