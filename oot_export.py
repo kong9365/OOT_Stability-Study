@@ -627,7 +627,10 @@ def _new_snapshot(state: dict, now: datetime, latest_fn) -> str:
     if built and built == state.get("snapshot_built_at"):
         # 그 사본으로 띄운 만들기가 끝 기록(last_attempt) 없이 사라졌으면(컨테이너 재시작 — 12-21 04:34) 몇 번까지 다시
         st, tried = _parse_ts(state.get("snapshot_started_at")), state.get("snapshot_try") or {}
-        if st and (at is None or at < st) and tried.get("built") == built and int(tried.get("n") or 0) < LOAD_FAIL_MAX:
+        n = int(tried.get("n") or 0) if tried.get("built") == built else 0
+        # 띄운 뒤 끝난 시도가 없음 · 띄운 시각 기록이 없는 옛 상태면 '사본이 만들어진 뒤 끝난 시도가 없음'으로 본다
+        vanished = (at is None or at < st) if st else (at is None or (_parse_ts(built) is not None and at < _parse_ts(built)))
+        if vanished and n < LOAD_FAIL_MAX:
             return built
         return ""
     return built

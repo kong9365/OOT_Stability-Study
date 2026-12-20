@@ -569,3 +569,20 @@ def test_release_only_own_marker_and_state_read_error_does_not_wipe(tmp_path, mo
     with pytest.raises(RuntimeError):
         oot_export.write_state(store, x=1)
     assert store.read(oot_export.STATE) == b"{broken"
+
+
+
+def test_old_state_without_start_time_retries_a_snapshot_never_finished(tmp_path):
+    """옛 판이 남긴 상태(띄운 시각 없음): 마지막으로 끝난 시도가 그 사본이 만들어지기 전이면 다시 띄운다(12-21 04:08 사본)."""
+    import oot_export
+    store = oot_export._Folder(str(tmp_path))
+    latest = {"built_at": "2026-10-04T01:00:00Z"}
+    calls = []
+    start = lambda args: calls.append(args) or "started"                 # noqa: E731
+    oot_export.write_state(store, attempt_day=at_kst(10, 0).date().isoformat(), snapshot_built_at=latest["built_at"],
+                           last_attempt={"at": "2026-10-04T00:50:00Z", "ok": True, "lims_source": "snapshot", "reason": ""})
+    assert oot_export.maybe_start_scheduled(store, at_kst(10, 30), start, lambda: latest) == "started"
+    store2 = oot_export._Folder(str(tmp_path / "b"))
+    oot_export.write_state(store2, attempt_day=at_kst(10, 0).date().isoformat(), snapshot_built_at=latest["built_at"],
+                           last_attempt={"at": "2026-10-04T01:10:00Z", "ok": True, "lims_source": "snapshot", "reason": ""})
+    assert oot_export.maybe_start_scheduled(store2, at_kst(10, 30), start, lambda: latest) == "done-today"   # 사본 뒤에 끝난 시도가 있음
