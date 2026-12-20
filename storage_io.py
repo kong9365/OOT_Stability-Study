@@ -157,7 +157,7 @@ def write_json(path, obj) -> None:
 _EXPORT_PREFIX = "oot-export/"
 _EXPORT_DIR = os.environ.get("OOT_EXPORT_DIR") or os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "oot_export_files")
-_EXPORT_FIXED = {"oot_export_latest.json", "oot_export_state.json", "oot_export_index.json",
+_EXPORT_FIXED = {"oot_export_latest.json", "oot_export_checked.json", "oot_export_state.json", "oot_export_index.json",
                  "oot_export_running.json"}
 _EXPORT_VERSION = re.compile(r"oot_export_[0-9a-f]{12}\.(?:jsonl\.gz|meta\.json)")
 

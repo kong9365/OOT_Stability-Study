@@ -397,3 +397,80 @@ def test_run_once_keeps_only_own_error_text_and_releases_the_hold(tmp_path, monk
     monkeypatch.setattr(oot_export.dbx.lims_snapshot, "release_hold", lambda: released.append(1))
     ok = oot_export.run_once(store, None, now_fn=lambda: at_kst(3, 50))
     assert ok["ok"] and ok["lims_source"] == "databricks" and released == [1]
+
+
+# ── 적재마다 다시 만들기(2026-12-20 · 검토 앱이 점검할 때 OOT 판정이 하루 묵지 않게) ─────────────────
+def _utc(h, m, day=4):
+    from datetime import datetime, timezone, timedelta
+    return (datetime(2026, 10, day, h, m, tzinfo=timezone(timedelta(hours=9)))).astimezone(timezone.utc)
+
+
+def test_새_적재가_다_들어오면_그날_한_번_더_만든다(tmp_path):
+    import oot_export
+    store = oot_export._Folder(str(tmp_path))
+    oot_export._load_poll["at"] = None
+    calls = []
+    start = lambda a: calls.append(a) or "started"
+    assert oot_export.maybe_start_scheduled(store, at_kst(3, 46), start, loads_fn=lambda: {}) == "started"
+    oot_export.write_state(store, last_attempt={"ok": True, "at": "2026-10-03T19:00:00Z", "lims_source": "databricks"},
+                           built_loads={t: "2026-10-03T19:10:00Z" for t in oot_export.LOAD_TABLES})
+    same = {t: "2026-10-03T19:10:00Z" for t in oot_export.LOAD_TABLES}
+    assert oot_export.maybe_start_scheduled(store, at_kst(9, 0), start, loads_fn=lambda: same) == "done-today"
+    oot_export._load_poll["at"] = None
+    newer = dict(same, lims_dbo_test_testitem_result=_utc(10, 14).isoformat())
+    assert oot_export.maybe_start_scheduled(store, at_kst(10, 20), start, loads_fn=lambda: newer) == "done-today"   # 적재 중(15분 안)
+    assert oot_export.maybe_start_scheduled(store, at_kst(10, 30), start, loads_fn=lambda: newer) == "started"      # 다 들어옴
+    assert calls[-1] == []                                                                                          # 기다리지 않고 바로
+
+
+def test_새_적재_보기는_간격과_시간과_실패를_지킨다(tmp_path):
+    import oot_export
+    store = oot_export._Folder(str(tmp_path))
+    oot_export.write_state(store, attempt_day="2026-10-04",
+                           last_attempt={"ok": True, "at": "2026-10-03T19:00:00Z", "lims_source": "databricks"},
+                           built_loads={t: "2026-10-03T19:10:00Z" for t in oot_export.LOAD_TABLES})
+    asked = []
+    newer = lambda: asked.append(1) or {"lims_dbo_test_order_result": _utc(9, 10).isoformat()}
+    start = lambda a: "started"
+    oot_export._load_poll["at"] = None
+    assert oot_export.maybe_start_scheduled(store, at_kst(23, 30), start, loads_fn=newer) == "done-today" and not asked   # 밤에는 안 봄
+    assert oot_export.maybe_start_scheduled(store, at_kst(10, 0), start, loads_fn=newer) == "started"
+    assert oot_export.maybe_start_scheduled(store, at_kst(10, 5), start, loads_fn=newer) == "done-today" and len(asked) == 1  # 10분 안
+    oot_export._load_poll["at"] = None
+    boom = lambda: (_ for _ in ()).throw(RuntimeError("x"))
+    assert oot_export.maybe_start_scheduled(store, at_kst(11, 0), start, loads_fn=boom) == "done-today"               # 조회 실패는 다음에
+    oot_export._load_poll["at"] = None
+    oot_export.write_state(store, last_attempt={"ok": False, "at": _utc(11, 50).isoformat(), "lims_source": "databricks"})
+    assert oot_export.maybe_start_scheduled(store, at_kst(12, 0), start, loads_fn=newer) == "done-today"              # 방금 실패 → 쉼
+    oot_export.write_state(store, last_attempt={"ok": True, "at": "x", "lims_source": "snapshot"})
+    oot_export._load_poll["at"] = None
+    assert oot_export.maybe_start_scheduled(store, at_kst(13, 0), start, lambda: {}, loads_fn=newer) == "done-today"  # 막힌 동안은 사본 길
+
+
+def test_같은_적재로_여러_번_실패하면_다음_적재까지_쉰다(tmp_path):
+    import oot_export
+    store = oot_export._Folder(str(tmp_path))
+    oot_export.write_state(store, attempt_day="2026-10-04",
+                           built_loads={t: "2026-10-03T19:10:00Z" for t in oot_export.LOAD_TABLES})
+    load = {"lims_dbo_test_order_result": _utc(9, 10).isoformat()}
+    started = []
+    for n, h in enumerate((10, 11, 12, 13)):
+        oot_export._load_poll["at"] = None
+        oot_export.write_state(store, last_attempt={"ok": False, "at": _utc(h - 1, 0).isoformat(), "lims_source": "databricks"})
+        started.append(oot_export.maybe_start_scheduled(store, at_kst(h, 0), lambda a: "started", loads_fn=lambda: load))
+    assert started == ["started", "started", "started", "done-today"]
+    oot_export._load_poll["at"] = None
+    newer = {"lims_dbo_test_order_result": _utc(13, 10).isoformat()}
+    assert oot_export.maybe_start_scheduled(store, at_kst(13, 40), lambda a: "started", loads_fn=lambda: newer) == "started"
+
+
+def test_줄이_그대로여도_확인_표에_적재_시각이_오른다(tmp_path):
+    import oot_export
+    store = oot_export._Folder(str(tmp_path))
+    q1 = fake_export_query(F.rule_rows())
+    r1 = oot_export.run_once(store, q1, now_fn=lambda: at_kst(10, 30), source_fn=lambda: {"source": "databricks"})
+    c1 = oot_export._read_json(store, oot_export.CHECKED)
+    r2 = oot_export.run_once(store, q1, now_fn=lambda: at_kst(12, 30), source_fn=lambda: {"source": "databricks"})
+    c2 = oot_export._read_json(store, oot_export.CHECKED)
+    assert r1["ok"] and r2["ok"] and r1["export_id"] == r2["export_id"] and not r2["new_version"]
+    assert c1["export_id"] == c2["export_id"] and c2["checked_at"] > c1["checked_at"] and c2["data_latest"]

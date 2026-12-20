@@ -6,7 +6,10 @@ oot_export.py — OOT 넘김 파일(줄 단위 판정 자료 + 머리표)을 만
 도구가 참고 자료로 받아 갈 파일을 만든다. 웹 프로세스 안에서는 계산하지 않는다(M4):
 일정 흐름은 start_child() 로 자식 프로세스만 띄운다(HTTP 주소는 없다 — 받는 앱은 보관함을 직접 읽는다).
 - 한 번에 하나만: 프로세스 안 잠금 + 저장소의 '도는 중' 표지(oot_export_running.json)
-- 하루 한 번: 03:45 KST 이후, 그날 이미 시도했으면(oot_export_state.json 의 attempt_day) 다시 돌지 않음
+- 하루 한 번: 03:45 KST 이후, 그날 이미 시도했으면(oot_export_state.json 의 attempt_day) 새벽 일정은 다시 돌지 않음
+- 적재마다 한 번(2026-12-20 — 검토 앱이 성적서를 점검할 때 OOT 판정이 하루 묵지 않게): 그날 첫 시도 뒤에도 LOAD_POLL_SEC 마다
+  결과 표(LOAD_TABLES)의 최신 적재 시각을 보고, 지난 판을 만들 때보다 새 적재가 있고 마지막 적재 뒤 LOAD_QUIET_SEC 가 지났으면
+  (적재는 짝수 시 :07~:18 에 표를 하나씩 채운다) 한 번 더 만든다. 머리표의 data_latest = 결과 표 최신 적재 시각
 - Databricks 가 403 으로 막힌 동안은 PC 가 올린 LIMS 사본(lims_snapshot)으로 만든다(2026-11-19 — 넘김이 11-06 에서 멈춰 받는 쪽
   OOT 알림이 낡았다). 사본이 36시간보다 오래됐으면 만들지 않고, 새 사본이 올라오면 그 사본으로 한 번 더 만든다.
   머리표의 lims_source 에 출처(databricks · snapshot + 사본 만든 시각·자료 기준)를 적는다
@@ -54,14 +57,20 @@ START_AT = (3, 45)                  # 일정 실행 시작(KST)
 DEADLINE = dtime(4, 45)             # 이때까지 적재가 안 되면 이전 판을 그대로 둠
 RETRY_SEC = 15 * 60
 RUNNING_STALE_SEC = 3 * 3600
+LOAD_POLL_SEC = 10 * 60              # 새 적재를 보는 간격(보관함이 아니라 Databricks 적재 시각 조회 한 번)
+LOAD_QUIET_SEC = 15 * 60             # 마지막 적재 뒤 이만큼 조용해야 다 들어온 것으로 본다
+LOAD_HOURS = (6, 23)                 # 새 적재를 보는 시간(KST) — 새벽 일정과 겹치지 않게
 SNAPSHOT_MAX_AGE_SEC = 36 * 3600     # PC 업로드 사본으로 넘김을 만들 수 있는 자료 나이(lims_snapshot.STALE_SEC 와 같게)
 CODE_FILES = ("kdp_core.py", "oot_export.py")
 
 LATEST, STATE, INDEX, RUNNING = ("oot_export_latest.json", "oot_export_state.json",
                                  "oot_export_index.json", "oot_export_running.json")
+CHECKED = "oot_export_checked.json"   # 만들 때마다(줄이 그대로라 같은 판이어도) 판 id · 결과 표 적재 시각 · 확인 시각 — 받는 앱의 띠 기준(12-20)
+LOAD_FAIL_MAX = 3                      # 같은 적재로 이만큼 잇달아 실패하면 다음 적재까지 다시 만들지 않는다
 _ID = re.compile(r"[0-9a-f]{12}")
 _TABLES = ["lims_dbo_test_request_receive", "lims_dbo_test_order_result",
            "lims_dbo_test_testitem_result", "lims_dbo_cm_item_info", "lims_dbo_qm_bizprocess_master"]
+LOAD_TABLES = _TABLES[:3]            # 의뢰 · 결과 표 — 하루에 여러 번 적재된다(품목 · 업무 단계 표는 하루 한 번)
 FRESH_SQL = "\nUNION ALL\n".join(
     f"SELECT '{t}' AS T, max(_ingested_at) AS M FROM `{core.LIMS_CATALOG}`.bronze.{t}" for t in _TABLES)
 _COLS = ("ITEM_CD, ITEM_NM, LOT_NO, BIZPROCESS_NM, TESTITEM_NM, GROUP_NM, STANDARD_TEXT, "
@@ -480,6 +489,8 @@ def run_once(store, query=None, wait_fresh: bool = False, keep: int = KEEP,
             sleep_fn(RETRY_SEC)
         jsonl, gz, meta = build(query, by_table, as_of, fresh, now_fn(), rows_iter=rows_iter)
         meta["storage"] = store.mode
+        latest = [t for t in (_parse_ts(by_table.get(x)) for x in LOAD_TABLES) if t]
+        meta["data_latest"] = _iso(max(latest)) if latest else ""
         end = source_fn() if source_fn else {"source": "offline"}
         if (end.get("source"), end.get("id")) != (src.get("source"), src.get("id")):   # 출처·사본 판이 처음과 다르면 섞인 판을 내지 않는다
             attempt["reason"] = "만드는 도중 LIMS 자료 출처가 바뀌어 이전 판을 그대로 둠"
@@ -488,6 +499,9 @@ def run_once(store, query=None, wait_fresh: bool = False, keep: int = KEEP,
                                 "data_as_of": str(src.get("data_as_of") or "")}
                                if src.get("source") == "snapshot" else {"source": str(src.get("source") or "")})
         new = save_version(store, meta, gz, keep)
+        write_state(store, built_loads={t: _iso(x) for t in LOAD_TABLES for x in (_parse_ts(by_table.get(t)),) if x})
+        store.write(CHECKED, _json_bytes({"export_id": meta["export_id"], "data_latest": meta["data_latest"],
+                                          "checked_at": _iso(now_fn())}), "application/json")
         attempt.update(ok=True, export_id=meta["export_id"], new_version=new, reason=fresh["reason"])
         if src.get("source") == "snapshot":
             write_state(store, snapshot_built_at=str(src.get("built_at") or ""))
@@ -570,9 +584,49 @@ def _new_snapshot(state: dict, now: datetime, latest_fn) -> str:
     return built if built and built != state.get("snapshot_built_at") else ""
 
 
-def maybe_start_scheduled(store=None, now: datetime | None = None, start=None, latest_fn=None) -> str:
+_load_poll = {"at": None}
+
+
+def _new_load(state: dict, now: datetime, loads_fn) -> str:
+    """지난 판을 만들 때(state.built_loads)보다 결과 표에 새 적재가 있고 마지막 적재 뒤 LOAD_QUIET_SEC 가 지났으면 그 적재 시각.
+    아니면 ''. LOAD_POLL_SEC 안에는 다시 묻지 않고(조회를 아낀다) LOAD_HOURS 밖에서는 보지 않는다. 조회 실패는 ''(다음에 다시)."""
+    k = now.astimezone(KST)
+    if not (LOAD_HOURS[0] <= k.hour < LOAD_HOURS[1]):
+        return ""
+    at = _load_poll["at"]
+    if at and (now - at).total_seconds() < LOAD_POLL_SEC:
+        return ""
+    _load_poll["at"] = now
+    try:
+        got = {t: _parse_ts(v) for t, v in (loads_fn() or {}).items() if t in LOAD_TABLES}
+    except Exception as e:
+        _log(f"적재 시각 조회 실패: {type(e).__name__}")
+        return ""
+    got = {t: v for t, v in got.items() if v}
+    if not got:
+        return ""
+    built = {t: _parse_ts(v) for t, v in (state.get("built_loads") or {}).items()}
+    newer = [v for t, v in got.items() if built.get(t) is None or v > built[t]]
+    if not newer:
+        return ""
+    last = max(got.values())
+    if (now - last).total_seconds() < LOAD_QUIET_SEC:     # 적재가 아직 이어지는 중 — 조용해질 때 한 번 다시 본다
+        _load_poll["at"] = last + timedelta(seconds=LOAD_QUIET_SEC - LOAD_POLL_SEC)
+        return ""
+    tried = state.get("load_try") or {}
+    if tried.get("load") == _iso(last) and int(tried.get("n") or 0) >= LOAD_FAIL_MAX:
+        return ""                                # 이 적재로는 여러 번 실패함 — 다음 적재를 기다린다
+    return _iso(last)
+
+
+def _loads() -> dict:
+    return {str(r["T"]): r["M"] for r in dbx.query(FRESH_SQL)}
+
+
+def maybe_start_scheduled(store=None, now: datetime | None = None, start=None, latest_fn=None, loads_fn=None) -> str:
     """일정 점검 한 번: 03:45 KST 이후이고 오늘 아직 안 했으면 띄운다.
-    오늘 이미 했어도, Databricks 가 막힌 동안 새 PC 업로드 사본이 올라왔으면 한 번 더 띄운다(사본마다 한 번)."""
+    오늘 이미 했어도, Databricks 가 막힌 동안 새 PC 업로드 사본이 올라왔으면 한 번 더 띄운다(사본마다 한 번).
+    막히지 않았으면 결과 표에 새 적재가 다 들어왔을 때 한 번 더 띄운다(적재마다 한 번 — 2026-12-20)."""
     store = store or _Store()
     now = now or now_utc()
     k = now.astimezone(KST)
@@ -583,7 +637,20 @@ def maybe_start_scheduled(store=None, now: datetime | None = None, start=None, l
     if state.get("attempt_day") == day:
         built = _new_snapshot(state, now, latest_fn or dbx.lims_snapshot.latest_meta)
         if not built:
-            return "done-today"
+            last = state.get("last_attempt") or {}
+            if last.get("lims_source") == "snapshot" or last.get("blocked"):
+                return "done-today"
+            t = _parse_ts(last.get("at"))
+            if not last.get("ok") and t and (now - t).total_seconds() < 2 * RETRY_SEC:
+                return "done-today"                      # 방금 실패했으면 30분 쉬었다 다시(무거운 만들기를 되풀이하지 않게)
+            load = _new_load(state, now, loads_fn or _loads)
+            if not load:
+                return "done-today"
+            res = (start or start_child)([])
+            if res == "started":                         # 같은 적재로 몇 번 띄웠나(성공하면 built_loads 가 바뀌어 다시 띄우지 않는다)
+                tried = state.get("load_try") or {}
+                write_state(store, load_try={"load": load, "n": (int(tried.get("n") or 0) + 1) if tried.get("load") == load else 1})
+            return res
         res = (start or start_child)([])
         if res == "started":                             # 실제로 띄웠을 때만 적는다 — 도는 중이라 못 띄운 사본을 '한 것'으로 치지 않게
             write_state(store, snapshot_built_at=built)
