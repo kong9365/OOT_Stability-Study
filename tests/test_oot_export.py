@@ -347,6 +347,7 @@ def test_scheduler_runs_again_for_a_new_pc_snapshot_only_while_blocked(tmp_path)
     oot_export.write_state(store, last_attempt={"at": "2026-10-03T18:50:00Z", "ok": False, "lims_source": "",
                                                 "reason": "HTTPError: 403 Client Error: Forbidden for url: x"})
     assert oot_export.maybe_start_scheduled(store, at_kst(10, 0), start, lambda: latest) == "started" and calls[-1] == []
+    oot_export.write_state(store, last_attempt={"at": at_kst(10, 5).isoformat(), "ok": True, "lims_source": "snapshot", "reason": ""})   # 그 만들기가 끝남
     assert oot_export.maybe_start_scheduled(store, at_kst(10, 30), start, lambda: latest) == "done-today"
     # 도는 중이라 못 띄운 사본은 '한 것'으로 적지 않는다 — 다음 점검에서 다시 본다
     newer = {"built_at": "2026-10-04T01:20:00Z"}
@@ -474,3 +475,97 @@ def test_줄이_그대로여도_확인_표에_적재_시각이_오른다(tmp_pat
     c2 = oot_export._read_json(store, oot_export.CHECKED)
     assert r1["ok"] and r2["ok"] and r1["export_id"] == r2["export_id"] and not r2["new_version"]
     assert c1["export_id"] == c2["export_id"] and c2["checked_at"] > c1["checked_at"] and c2["data_latest"]
+
+
+
+def test_marker_left_by_a_restarted_container_is_stale(tmp_path):
+    """12-21 04:34 — 컨테이너가 다시 켜지면 만들던 자식이 함께 죽어 '도는 중' 표지가 남는다. 다른 기동의 표지는 기다리지 않는다."""
+    import oot_export
+    store = oot_export._Folder(str(tmp_path))
+    now = oot_export.now_utc()
+    assert oot_export.acquire_running(store, now, inst="boot-a:100") is True
+    assert oot_export.acquire_running(store, now, inst="boot-a:100") is False        # 같은 기동 — 도는 중
+    assert oot_export.acquire_running(store, now, inst="boot-a:200") is False        # 다른 기동 — 15분은 기다린다(배포 교체 겹침)
+    later = now + oot_export.timedelta(seconds=oot_export.OTHER_INST_STALE_SEC + 1)
+    assert oot_export.acquire_running(store, later, inst="boot-a:200") is True       # 컨테이너가 다시 켜짐 — 낡은 표지
+    store.write(oot_export.RUNNING, json.dumps({"started_at": oot_export._iso(now), "pid": 7}).encode())
+    assert oot_export.acquire_running(store, now, inst="boot-a:300") is False        # 옛 꼴 표지(기동 표 없음)는 시각만 본다
+    assert oot_export._marker_fresh({"started_at": oot_export._iso(now), "inst": "x"}, now, inst="") is True   # 지금 기동 표를 못 읽으면 시각만
+
+
+def test_snapshot_run_that_vanished_is_tried_again_a_few_times(tmp_path):
+    """띄운 만들기가 끝 기록 없이 사라지면(재시작) 같은 사본으로 다시 — LOAD_FAIL_MAX 번까지. 끝 기록이 남으면 다시 안 띄운다."""
+    import oot_export
+    store = oot_export._Folder(str(tmp_path))
+    latest = {"built_at": "2026-10-04T01:00:00Z"}
+    calls = []
+    start = lambda args: calls.append(args) or "started"                 # noqa: E731
+    oot_export.write_state(store, attempt_day=at_kst(10, 0).date().isoformat(),
+                           last_attempt={"at": "2026-10-03T18:50:00Z", "ok": True, "lims_source": "snapshot", "reason": ""})
+    t = [at_kst(10, 0), at_kst(10, 20), at_kst(10, 40), at_kst(11, 0)]
+    got = [oot_export.maybe_start_scheduled(store, x, start, lambda: latest) for x in t]
+    assert got == ["started"] * oot_export.LOAD_FAIL_MAX + ["done-today"]
+    state = json.loads((tmp_path / oot_export.STATE).read_text(encoding="utf-8"))
+    assert state["snapshot_try"] == {"built": latest["built_at"], "n": oot_export.LOAD_FAIL_MAX}
+    # 끝 기록이 있으면(성공이든 실패든) 같은 사본으로 다시 띄우지 않는다
+    store2 = oot_export._Folder(str(tmp_path / "b"))
+    oot_export.write_state(store2, attempt_day=at_kst(10, 0).date().isoformat(),
+                           last_attempt={"at": "2026-10-03T18:50:00Z", "ok": True, "lims_source": "snapshot", "reason": ""})
+    assert oot_export.maybe_start_scheduled(store2, at_kst(10, 0), start, lambda: latest) == "started"
+    oot_export.write_state(store2, last_attempt={"at": at_kst(10, 10).isoformat(), "ok": False, "lims_source": "snapshot", "reason": "x"})
+    assert oot_export.maybe_start_scheduled(store2, at_kst(10, 40), start, lambda: latest) == "done-today"
+    # 도는 중(표지가 살아 있음)이면 띄우지 않고 '한 것'으로도 세지 않는다
+    store3 = oot_export._Folder(str(tmp_path / "c"))
+    oot_export.write_state(store3, attempt_day=at_kst(10, 0).date().isoformat(),
+                           last_attempt={"at": "2026-10-03T18:50:00Z", "ok": True, "lims_source": "snapshot", "reason": ""})
+    assert oot_export.maybe_start_scheduled(store3, at_kst(10, 0), start, lambda: latest) == "started"
+    assert oot_export.maybe_start_scheduled(store3, at_kst(10, 20), lambda a: "running", lambda: latest) == "running"
+    assert json.loads((tmp_path / "c" / oot_export.STATE).read_text(encoding="utf-8"))["snapshot_try"]["n"] == 1
+
+
+def test_heavy_lock_waits_ticks_and_gives_up(tmp_path, monkeypatch):
+    """무거운 일 잠금 — 다른 쪽이 쥐고 있으면 박동을 이어 가며 기다리고, 한도를 넘기면 잠금 없이 돈다. fcntl 이 없으면 아무것도 안 한다."""
+    import sys
+    import types
+    import heavy_lock
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    held = {"n": 2}
+    fake = types.SimpleNamespace(LOCK_EX=2, LOCK_NB=4, LOCK_UN=8, calls=[])
+
+    def flock(f, op):
+        fake.calls.append(op)
+        if op & fake.LOCK_EX and held["n"] > 0:
+            held["n"] -= 1
+            raise OSError("busy")
+    fake.flock = flock
+    monkeypatch.setitem(sys.modules, "fcntl", fake)
+    ticks, clock = [], iter(range(0, 10000, 5))
+    with heavy_lock.heavy(wait_sec=60, tick=lambda: ticks.append(1), sleep_fn=lambda s: None, clock=lambda: next(clock)) as got:
+        assert got is True
+    assert len(ticks) == 2 and fake.calls[-1] == fake.LOCK_UN                  # 두 번 기다린 뒤 잡고, 끝나면 푼다
+    held["n"] = 10 ** 6
+    clock = iter(range(0, 10000, 30))
+    with heavy_lock.heavy(wait_sec=60, sleep_fn=lambda s: None, clock=lambda: next(clock)) as got:
+        assert got is False                                                  # 한도를 넘김 — 잠금 없이 돈다
+    monkeypatch.setitem(sys.modules, "fcntl", None)                          # 윈도
+    with heavy_lock.heavy() as got:
+        assert got is None
+
+
+
+def test_release_only_own_marker_and_state_read_error_does_not_wipe(tmp_path, monkeypatch):
+    """다른 실행의 '도는 중' 표지는 지우지 않는다 · 상태 파일이 깨졌으면 덮어쓰지 않는다(배포 보안 5-2)."""
+    import oot_export
+    store = oot_export._Folder(str(tmp_path))
+    store.write(oot_export.RUNNING, json.dumps({"started_at": oot_export._iso(oot_export.now_utc()), "pid": -5}).encode())
+    oot_export.release_running(store)
+    assert store.read(oot_export.RUNNING) is not None
+    monkeypatch.setattr(oot_export, "_instance", lambda: "")
+    assert oot_export.acquire_running(store, oot_export.now_utc() + oot_export.timedelta(hours=4)) is True
+    oot_export.release_running(store)
+    assert store.read(oot_export.RUNNING) is None                                  # 내 표지는 지운다
+    store.write(oot_export.STATE, b"{broken")
+    import pytest
+    with pytest.raises(RuntimeError):
+        oot_export.write_state(store, x=1)
+    assert store.read(oot_export.STATE) == b"{broken"

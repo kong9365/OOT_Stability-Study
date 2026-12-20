@@ -47,6 +47,7 @@ import axhub_mail  # noqa: E402
 import kst  # noqa: E402
 import lims_snapshot  # noqa: E402
 import oot_export  # noqa: E402
+import heavy_lock  # noqa: E402
 
 STATE_PATH = os.path.join(_HERE, ".oot_alarm_state.json")
 SEEN_PATH = os.path.join(_HERE, ".oot_alarm_data_seen.json")   # 알람이 마지막으로 본 PC 업로드 자료 기준 시각
@@ -479,9 +480,10 @@ def _new_upload_as_of(seen):
 def _attempt() -> bool:
     """자료가 오늘 것이면 점검한다. 점검을 끝내면 True. 끝나면 사본 연결을 놓는다."""
     try:
-        if not _data_fresh():
-            return False
-        return bool(check_once())
+        with heavy_lock.heavy(tick=_beat):          # 넘김 만들기와 같은 때 사본을 읽지 않게(12-21 04:34 재시작)
+            if not _data_fresh():
+                return False
+            return bool(check_once())
     finally:
         lims_snapshot.release()
 
@@ -489,7 +491,8 @@ def _attempt() -> bool:
 def _check_upload() -> bool:
     """새 업로드를 처리한다. True 면 본 것으로 기록(낡은 자료는 메일 없이 넘어감), False 면 잠시 뒤 다시."""
     try:
-        return (not _data_fresh()) or bool(check_once())
+        with heavy_lock.heavy(tick=_beat):          # 넘김 만들기와 같은 때 사본을 읽지 않게(12-21 04:34 재시작)
+            return (not _data_fresh()) or bool(check_once())
     except Exception as e:  # noqa: BLE001 — 값이 실릴 수 있어 종류만
         _log(f"업로드 점검 오류: {type(e).__name__}")
         return False

@@ -161,7 +161,13 @@ def _read_json(store, name):
 
 
 def write_state(store, **fields) -> None:
-    state = _read_json(store, STATE) or {}
+    data = store.read(STATE)
+    try:
+        state = json.loads(data.decode("utf-8")) if data is not None else {}
+    except Exception:
+        raise RuntimeError("넘김 상태 파일을 읽지 못해 덮어쓰지 않음")    # 읽기 오류를 빈 값으로 보면 상태가 통째로 지워진다(배포 보안 5-2)
+    if not isinstance(state, dict):
+        raise RuntimeError("넘김 상태 파일 꼴이 달라 덮어쓰지 않음")
     state.update(fields)
     store.write(STATE, _json_bytes(state), "application/json")
 
@@ -456,7 +462,10 @@ def run_once(store, query=None, wait_fresh: bool = False, keep: int = KEEP,
     막혀 PC 업로드 사본이 답했으면 새벽 적재를 기다리지 않고 그 사본 판 하나로 만든다(사본은 낮에 올라온다).
     사본이 오래됐거나(36시간) 자료 시각이 앞날이면, 또는 끝날 때 출처·사본 판이 처음과 다르면 이전 판을 그대로 둔다."""
     rows_iter = release_fn = None
+    heavy = _no_lock
     if query is None:                       # 운영: 줄 조회는 조각 단위로 흘려 읽는다(1GiB 안에 들게)
+        import heavy_lock
+        heavy = heavy_lock.heavy            # 알람 점검과 같은 때 사본을 읽지 않게 — 신선도 기다림이 끝난 뒤 만드는 구간에만(12-21)
         query, rows_iter = dbx.query, dbx.query_iter
         source_fn = source_fn or dbx.lims_snapshot.hold_source
         release_fn = dbx.lims_snapshot.release_hold
@@ -487,7 +496,10 @@ def run_once(store, query=None, wait_fresh: bool = False, keep: int = KEEP,
                 attempt["reason"] = f"04:45 까지 자료 적재가 안 되어 이전 판을 그대로 둠 — {fresh['reason']}"
                 return _finish(store, attempt)
             sleep_fn(RETRY_SEC)
-        jsonl, gz, meta = build(query, by_table, as_of, fresh, now_fn(), rows_iter=rows_iter)
+        with heavy() as got:
+            if got is False:
+                _log("알람 점검이 30분 넘게 끝나지 않아 기다리지 않고 만듦")
+            jsonl, gz, meta = build(query, by_table, as_of, fresh, now_fn(), rows_iter=rows_iter)
         meta["storage"] = store.mode
         latest = [t for t in (_parse_ts(by_table.get(x)) for x in LOAD_TABLES) if t]
         meta["data_latest"] = _iso(max(latest)) if latest else ""
@@ -534,21 +546,51 @@ def _finish(store, attempt: dict) -> dict:
 
 
 # ── 한 번에 하나 · 하루 한 번 ────────────────────────────────────────────────
-def _marker_fresh(marker, now: datetime) -> bool:
+@__import__("contextlib").contextmanager
+def _no_lock():
+    yield None
+
+
+OTHER_INST_STALE_SEC = 15 * 60     # 다른 기동이 남긴 표지 — 배포 교체로 옛 컨테이너가 잠시 함께 돌 수 있어 이만큼은 기다린다(12-21 독립 검토)
+
+
+def _instance() -> str:
+    """이 컨테이너의 이번 기동을 가리키는 표 — 부팅 id + 컨테이너 첫 프로세스(PID 1)의 시작 시각. 못 읽으면 ''(시각만 본다).
+    컨테이너가 다시 켜지면(04:34 실측 — 만들던 자식이 함께 죽음) 표가 달라져, 남은 '도는 중' 표지를 3시간 기다리지 않는다."""
+    try:
+        with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as f:
+            boot = f.read().strip()
+        with open("/proc/1/stat", encoding="ascii") as f:
+            start = f.read().rsplit(")", 1)[1].split()[19]      # 22번째 칸(starttime) — 괄호 뒤 셋째 칸부터 센다
+        return f"{boot}:{start}"
+    except Exception:
+        return ""
+
+
+def _marker_fresh(marker, now: datetime, inst: str | None = None) -> bool:
     t = _parse_ts((marker or {}).get("started_at"))
-    return bool(t and (now - t).total_seconds() < RUNNING_STALE_SEC)
-
-
-def acquire_running(store, now: datetime | None = None) -> bool:
-    now = now or now_utc()
-    if _marker_fresh(_read_json(store, RUNNING), now):
+    if not (t and (now - t).total_seconds() < RUNNING_STALE_SEC):
         return False
-    store.write(RUNNING, _json_bytes({"started_at": _iso(now), "pid": os.getpid()}), "application/json")
+    mine, cur = str((marker or {}).get("inst") or ""), (_instance() if inst is None else inst)
+    if mine and cur and mine != cur:                   # 다른 기동(꺼진 컨테이너)이 남긴 표지 — 15분 지나면 낡은 것
+        return (now - t).total_seconds() < OTHER_INST_STALE_SEC
+    return True
+
+
+def acquire_running(store, now: datetime | None = None, inst: str | None = None) -> bool:
+    now = now or now_utc()
+    inst = _instance() if inst is None else inst
+    if _marker_fresh(_read_json(store, RUNNING), now, inst):
+        return False
+    store.write(RUNNING, _json_bytes({"started_at": _iso(now), "pid": os.getpid(), "inst": inst}), "application/json")
     return True
 
 
 def release_running(store) -> None:
     try:
+        m = _read_json(store, RUNNING) or {}
+        if m and (str(m.get("pid")) != str(os.getpid()) or (m.get("inst") and m.get("inst") != _instance())):
+            return                                       # 다른 실행의 표지는 지우지 않는다(12-21 독립 검토)
         store.delete(RUNNING)
     except Exception as e:
         _log(f"'도는 중' 표지를 지우지 못함: {type(e).__name__}")
@@ -582,7 +624,13 @@ def _new_snapshot(state: dict, now: datetime, latest_fn) -> str:
     if not blocked or (at and (now - at).total_seconds() < RETRY_SEC):
         return ""
     built = str((latest_fn() or {}).get("built_at") or "")
-    return built if built and built != state.get("snapshot_built_at") else ""
+    if built and built == state.get("snapshot_built_at"):
+        # 그 사본으로 띄운 만들기가 끝 기록(last_attempt) 없이 사라졌으면(컨테이너 재시작 — 12-21 04:34) 몇 번까지 다시
+        st, tried = _parse_ts(state.get("snapshot_started_at")), state.get("snapshot_try") or {}
+        if st and (at is None or at < st) and tried.get("built") == built and int(tried.get("n") or 0) < LOAD_FAIL_MAX:
+            return built
+        return ""
+    return built
 
 
 _load_poll = {"at": None}
@@ -654,7 +702,9 @@ def maybe_start_scheduled(store=None, now: datetime | None = None, start=None, l
             return res
         res = (start or start_child)([])
         if res == "started":                             # 실제로 띄웠을 때만 적는다 — 도는 중이라 못 띄운 사본을 '한 것'으로 치지 않게
-            write_state(store, snapshot_built_at=built)
+            tried = state.get("snapshot_try") or {}
+            write_state(store, snapshot_built_at=built, snapshot_started_at=_iso(now),
+                        snapshot_try={"built": built, "n": (int(tried.get("n") or 0) + 1) if tried.get("built") == built else 1})
         return res
     write_state(store, attempt_day=day)          # 재시작해도 같은 날 다시 돌지 않게 먼저 적는다
     return (start or start_child)(["--wait-fresh"])
